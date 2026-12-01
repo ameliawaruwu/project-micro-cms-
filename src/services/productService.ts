@@ -82,7 +82,14 @@ class ProductService {
     return [];
   }
 
-  private saveProducts(storeId: string, productsToSave: Product[]) {
+  /**
+   * Simpan cache produk toko ke localStorage.
+   * `notify: false` dipakai saat hanya MEMBACA dari database: event `microcms_products_updated`
+   * membuat App memuat ulang produk, sehingga bila dikirim dari pembacaan terjadi loop tanpa henti
+   * (fetch → simpan → event → fetch …) yang menghabiskan kuota request/egress Supabase.
+   */
+  private saveProducts(storeId: string, productsToSave: Product[], options: { notify?: boolean } = {}) {
+    const notify = options.notify !== false;
     // Sanitize to remove any mock/dummy items
     const cleanProductsToSave = productsToSave.filter(
       (p) => p && p.id && !p.id.startsWith('pro_p') && !p.id.startsWith('mock-')
@@ -111,7 +118,9 @@ class ProductService {
     const finalProducts = cleanProductsToSave;
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('microcms_products_updated', { detail: finalProducts }));
+      if (notify) {
+        window.dispatchEvent(new CustomEvent('microcms_products_updated', { detail: finalProducts }));
+      }
       window.dispatchEvent(new Event('cms_draft_updated'));
     }
   }
@@ -141,7 +150,8 @@ class ProductService {
           .filter((p) => !p.id.startsWith('pro_p') && !p.id.startsWith('mock-'));
 
         // If Supabase query succeeded, database is source of truth for this store
-        this.saveProducts(storeId, dbProducts);
+        // Hanya membaca: perbarui cache tanpa event "produk berubah" (cegah loop fetch).
+        this.saveProducts(storeId, dbProducts, { notify: false });
         return dbProducts;
       }
     } catch (err: any) {

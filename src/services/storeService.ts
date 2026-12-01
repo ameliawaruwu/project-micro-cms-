@@ -918,6 +918,13 @@ class StoreService {
 
     // 3. Supabase Realtime WebSocket channel (sinkronisasi lintas-perangkat dan lintas-browser)
     try {
+      // Batasi langganan ke baris toko ini saja (bukan seluruh tabel `stores`), agar setiap
+      // perubahan toko lain tidak dikirim ke semua browser yang terbuka. Callback di bawah
+      // tetap mencocokkan id/slug seperti sebelumnya.
+      const safeKey = /^[A-Za-z0-9_-]{1,100}$/.test(storeIdOrSlug) ? storeIdOrSlug : '';
+      const rowFilter = safeKey
+        ? (/^STR\d+$/.test(safeKey) ? `id=eq.${safeKey}` : `slug=eq.${safeKey}`)
+        : undefined;
       const channel = supabase
         .channel(`realtime:stores:${storeIdOrSlug}`)
         .on(
@@ -926,6 +933,7 @@ class StoreService {
             event: 'UPDATE',
             schema: 'public',
             table: 'stores',
+            ...(rowFilter ? { filter: rowFilter } : {}),
           },
           (payload: any) => {
             if (payload?.new) {

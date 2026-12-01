@@ -1040,16 +1040,35 @@ export default function App() {
   // Real-time synchronization for products (bidirectional sync between Layout Editor & Product List)
   useEffect(() => {
     if (!activeStore?.id) return;
+    const storeId = activeStore.id;
+
+    // Event yang datang beruntun digabung: paling banyak satu fetch berjalan, plus satu
+    // fetch susulan bila ada perubahan baru selama fetch berlangsung.
+    let disposed = false;
+    let inFlight = false;
+    let rerun = false;
 
     const handleProductsUpdated = async () => {
+      if (inFlight) {
+        rerun = true;
+        return;
+      }
+      inFlight = true;
       try {
-        const fresh = await productService.getProductsByStore(activeStore.id);
-        setProducts(fresh);
-      } catch (e) {}
+        do {
+          rerun = false;
+          const fresh = await productService.getProductsByStore(storeId);
+          if (!disposed) setProducts(fresh);
+        } while (rerun && !disposed);
+      } catch (e) {
+      } finally {
+        inFlight = false;
+      }
     };
 
     window.addEventListener('microcms_products_updated', handleProductsUpdated);
     return () => {
+      disposed = true;
       window.removeEventListener('microcms_products_updated', handleProductsUpdated);
     };
   }, [activeStore?.id]);

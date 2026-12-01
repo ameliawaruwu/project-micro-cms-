@@ -521,6 +521,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
     const checkStatus = async () => {
       if (isChecking || isVerifying) return;
+      // Tab tersembunyi: lewati; dicek lagi saat jendela kembali fokus / interval berikutnya.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isChecking = true;
       try {
         const checkRes = await duitkuService.checkTransactionStatus(pendingSubscription.orderId!);
@@ -570,6 +572,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
     const pollQris = async () => {
       if (isPolling) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isPolling = true;
       try {
         const checkRes = await duitkuService.checkTransactionStatus(activeQrisPayment.orderId);
@@ -601,6 +604,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
 
     const pollVa = async () => {
       if (isPolling) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isPolling = true;
       try {
         const checkRes = await duitkuService.checkTransactionStatus(activeVaPayment.orderId);
