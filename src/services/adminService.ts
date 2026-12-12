@@ -150,6 +150,10 @@ class AdminService {
         status: r.status,
         requestedAt: r.requested_at,
         processedAt: r.processed_at,
+        feeAmount: Number(r.fee_amount || 0),
+        netAmount: r.net_amount == null ? Number(r.amount || 0) : Number(r.net_amount),
+        proofUrl: r.proof_url || undefined,
+        adminNote: r.admin_note || undefined,
       }));
 
       this.saveWithdrawals(mapped);
@@ -164,30 +168,38 @@ class AdminService {
    * Proses penarikan oleh super admin lewat RPC (database memverifikasi sesi admin, mengubah status
    * secara atomik, dan mengembalikan saldo toko bila ditolak).
    */
-  private async processWithdrawal(id: string, approve: boolean): Promise<boolean> {
+  private async processWithdrawal(id: string, approve: boolean, proofUrl?: string, note?: string): Promise<boolean> {
     const { data, error } = await supabase.rpc('admin_process_withdrawal', {
       p_withdrawal_id: id,
       p_approve: approve,
+      p_proof_url: proofUrl || null,
+      p_note: note || null,
     });
     if (error || !data?.success) {
-      throw new Error(data?.message || 'Gagal memproses penarikan dana. Coba lagi.');
+      const err = new Error(data?.message || 'Gagal memproses penarikan dana. Coba lagi.') as Error & { code?: string };
+      err.code = data?.code || (error ? 'NETWORK' : undefined);
+      throw err;
     }
     const list = this.getStoredWithdrawals();
     const target = list.find((w) => w.id === id);
     if (target) {
       target.status = approve ? 'approved' : 'rejected';
       target.processedAt = new Date().toISOString();
+      target.proofUrl = approve ? proofUrl : undefined;
+      target.adminNote = note || undefined;
       this.saveWithdrawals(list);
     }
     return true;
   }
 
-  async approveWithdrawal(id: string): Promise<boolean> {
-    return this.processWithdrawal(id, true);
+  /** Setujui pencairan: super admin sudah mentransfer manual dan wajib melampirkan bukti transfer. */
+  async approveWithdrawal(id: string, proofUrl: string, note?: string): Promise<boolean> {
+    return this.processWithdrawal(id, true, proofUrl, note);
   }
 
-  async rejectWithdrawal(id: string): Promise<boolean> {
-    return this.processWithdrawal(id, false);
+  /** Tolak pencairan: saldo dikembalikan ke toko; alasan wajib diisi. */
+  async rejectWithdrawal(id: string, note: string): Promise<boolean> {
+    return this.processWithdrawal(id, false, undefined, note);
   }
 
   async updateStorePlan(storeId: string, newPlan: string): Promise<boolean> {

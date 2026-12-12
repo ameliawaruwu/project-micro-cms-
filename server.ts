@@ -19,6 +19,8 @@ import { orderRouter, resolveBillableAmount, startOrderExpiryJob } from './backe
 import { messageRouter } from './backend/messageController';
 import { shipmentRouter } from './backend/shipmentController';
 import { sendOrderPaidEmail } from './backend/orderEmail';
+import { createKroomoneyRouter, kroomoneyWebhookHandlers } from './backend/kroomoneyController';
+import { fetchKroomoneyPaymentStatus, isKroomoneyConfigured } from './backend/kroomoneyClient';
 
 dotenv.config();
 
@@ -36,6 +38,9 @@ const PORT = process.env.PORT || 5055;
 app.use(cors());
 // Upload gambar ke CDN dipasang sebelum parser JSON global karena body-nya melebihi 1mb.
 app.use(['/media', '/api/media'], mediaRouter);
+// Webhook Kroomoney butuh body mentah untuk verifikasi X-Callback-Signature, jadi dipasang sebelum
+// parser JSON global. settleGatewayPayment adalah deklarasi fungsi (hoisted) di bawah.
+app.post(['/api/kroomoney/webhook', '/kroomoney/webhook'], ...kroomoneyWebhookHandlers((id, amount) => settleGatewayPayment(id, amount)));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
@@ -736,6 +741,15 @@ async function fetchMidtransStatus(orderId: string): Promise<any> {
  */
 async function verifyGatewayPayment(merchantOrderId: string): Promise<{ paid: boolean; amount: number; message: string }> {
   let message = 'Pembayaran belum lunas.';
+  if (isKroomoneyConfigured()) {
+    try {
+      const km = await fetchKroomoneyPaymentStatus(merchantOrderId, true);
+      if (km.paid && km.billAmount > 0) return { paid: true, amount: km.billAmount, message: 'Lunas' };
+      if (km.found) return { paid: false, amount: 0, message };
+    } catch (err: any) {
+      console.warn('[verifyGatewayPayment] Kroomoney:', err?.message);
+    }
+  }
   try {
     const duitku = await fetchDuitkuStatus(merchantOrderId);
     if (String(duitku?.statusCode) === '00') {
@@ -774,6 +788,25 @@ async function applyGatewayPayment(merchantOrderId: string, amount: number): Pro
   }
   return { order, domain };
 }
+
+/**
+ * Catat pembayaran yang sudah dikonfirmasi gateway: langganan paket, lalu pesanan/domain.
+ * Semua jalur idempoten dan mencocokkan nominal dengan tagihan di database.
+ */
+async function settleGatewayPayment(externalId: string, amount: number): Promise<{ settled: boolean; kind: string | null }> {
+  try {
+    const activated = await activatePaidSubscription(externalId, amount);
+    if (activated) return { settled: true, kind: 'subscription' };
+  } catch (err: any) {
+    console.error('[settleGatewayPayment] subscription', externalId, err?.message);
+  }
+  const applied = await applyGatewayPayment(externalId, amount);
+  if (applied.order) return { settled: true, kind: 'order' };
+  if (applied.domain) return { settled: true, kind: 'domain' };
+  return { settled: false, kind: null };
+}
+
+app.use('/api', createKroomoneyRouter(settleGatewayPayment));
 
 const GATEWAY_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 
@@ -843,15 +876,11 @@ app.post('/api/billing/confirm-payment', async (req, res) => {
     if (sub.status !== 'paid') {
       const orderId = String(sub.order_id || sub.invoice_number || '').trim();
       if (!orderId) return res.status(400).json({ success: false, message: 'Tagihan belum memiliki ID pembayaran.' });
-      const status = await fetchDuitkuStatus(orderId);
-      if (String(status?.statusCode) !== '00') {
-        return res.status(200).json({
-          success: false,
-          paid: false,
-          message: status?.statusMessage || 'Pembayaran belum lunas.',
-        });
+      const status = await verifyGatewayPayment(orderId);
+      if (!status.paid) {
+        return res.status(200).json({ success: false, paid: false, message: status.message });
       }
-      const activated = await activatePaidSubscription(orderId, status?.amount);
+      const activated = await activatePaidSubscription(orderId, status.amount);
       if (!activated) return res.status(409).json({ success: false, message: 'Nominal pembayaran tidak sesuai tagihan.' });
       return res.status(200).json({ success: true, paid: true, ...activated });
     }

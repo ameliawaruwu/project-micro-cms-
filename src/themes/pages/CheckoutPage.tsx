@@ -1,7 +1,7 @@
 import SearchableSelect from '../../components/common/SearchableSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ThemeSchema } from '../schema';
-import { Product, OrderItem, Order, BiteshipRateOption, StorePaymentConfig } from '../../types';
+import { Product, OrderItem, Order, BiteshipRateOption } from '../../types';
 import { HeaderSection } from '../sections/HeaderSection';
 import { FooterSection } from '../sections/FooterSection';
 import { ThemeRegistry } from '../ThemeRegistry';
@@ -28,39 +28,16 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { orderService } from '../../services/orderService';
-import { DEFAULT_MANUAL_INSTRUCTIONS } from '../../utils/manualPayment';
-import { ManualPaymentDetails } from './ManualPaymentDetails';
-import { PaymentProofUpload } from './PaymentProofUpload';
 import { getPaymentDeadline, PAYMENT_WINDOW_HOURS } from '../../utils/orderPaymentDeadline';
 import { cartService } from '../../services/cartService';
-import { duitkuService } from '../../services/duitkuService';
+import { openPaymentTab } from '../../services/kroomoneyService';
+import { KroomoneyMethodPicker, KroomoneyPayPanel, useKroomoneyMethods } from '../../components/payment/KroomoneyPayment';
 import { getDeviceClass } from '../../utils/responsivePreview';
 import { shippingService, INDONESIAN_CITIES } from '../../services/shippingService';
-import { adminService } from '../../services/adminService';
-import {
-  paymentChannelService,
-  PaymentChannel,
-  getLocalizedChannelDescription,
-  getLocalizedChannelName,
-} from '../../services/paymentChannelService';
 import { wilayahService, WilayahItem, PostalCodeItem } from '../../services/wilayahService';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { customerService } from '../../services/customerService';
 import { useCheckoutVoucher, CheckoutVoucherBox } from '../../components/storefront/CheckoutVoucherBox';
-
-export function mapPaymentIdToDuitkuMethod(paymentId: string): string {
-  const p = (paymentId || '').toLowerCase();
-  if (p.includes('qris') || p.includes('shopee') || p.includes('gopay') || p.includes('ovo') || p.includes('dana')) return 'SP';
-  if (p.includes('bca')) return 'BC';
-  if (p.includes('bri')) return 'BR';
-  if (p.includes('mandiri') || p.includes('echannel')) return 'M2';
-  if (p.includes('bni')) return 'I1';
-  if (p.includes('permata')) return 'BT';
-  if (p.includes('cimb')) return 'B1';
-  if (p.includes('card') || p.includes('credit')) return 'VC';
-  if (p.includes('alfa') || p.includes('retail') || p.includes('indo')) return 'FT';
-  return 'SP';
-}
 
 interface CheckoutPageProps {
   themeData?: ThemeSchema;
@@ -139,14 +116,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [isLoadingRates, setIsLoadingRates] = useState(false);
   const [ratesError, setRatesError] = useState('');
 
-  // 4. Merchant Active Integrations & Channels state
-  const [activePaymentChannels, setActivePaymentChannels] = useState<PaymentChannel[]>([]);
-  const [isGatewayEnabledOnPlatform, setIsGatewayEnabledOnPlatform] = useState<boolean>(() => {
-    return adminService.getPlatformSettings().paymentGatewayEnabled ?? true;
-  });
-
-  // 5. Payment state
-  const [selectedPaymentId, setSelectedPaymentId] = useState<string>('qris');
+  // 4. Payment state — semua pembayaran pembeli lewat Kroomoney (kode metode dari Kroomoney).
+  const [selectedPaymentId, setSelectedPaymentId] = useState<string>('');
+  const [paymentTab, setPaymentTab] = useState<Window | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
@@ -215,44 +187,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     fetchProvinces();
     return () => {
       isMounted = false;
-    };
-  }, []);
-
-  // Load merchant shipping & payment settings
-  const loadMerchantSettings = async () => {
-    try {
-      const channels = paymentChannelService.getChannels();
-      setActivePaymentChannels(channels.filter((c) => c.isEnabled));
-    } catch (err) {
-      console.warn('Failed to load merchant payment channels:', err);
-    }
-    try {
-      const settings = await adminService.fetchPlatformSettingsFromDatabase();
-      setIsGatewayEnabledOnPlatform(settings.paymentGatewayEnabled ?? true);
-    } catch {
-      setIsGatewayEnabledOnPlatform(adminService.getPlatformSettings().paymentGatewayEnabled ?? true);
-    }
-  };
-
-  useEffect(() => {
-    loadMerchantSettings();
-
-    const handleSync = () => {
-      loadMerchantSettings();
-    };
-
-    window.addEventListener('microcms_integrations_updated', handleSync);
-    window.addEventListener('microcms_payment_channels_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
-    document.addEventListener('visibilitychange', handleSync);
-
-    return () => {
-      window.removeEventListener('microcms_integrations_updated', handleSync);
-      window.removeEventListener('microcms_payment_channels_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
-      document.removeEventListener('visibilitychange', handleSync);
     };
   }, []);
 
@@ -330,137 +264,16 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const total = subtotal - discountAmount + shippingFee;
   const cartTotal = total;
 
-  // Store payment configuration (COD, Manual QRIS/Bank, Payment Gateway)
-  const paymentConfig: StorePaymentConfig = useMemo(() => {
-    return (
-      store?.paymentConfig || {
-        enableCod: true,
-        codInstructions: 'Siapkan uang pas saat barang diantar oleh kurir/penjual.',
-        enableManualTransfer: true,
-        manualBankName: 'BCA (Bank Central Asia)',
-        manualBankAccountNumber: '',
-        manualBankAccountHolder: '',
-        manualQrisImageUrl: '',
-        manualInstructions: DEFAULT_MANUAL_INSTRUCTIONS,
-        enablePaymentGateway: true,
-      }
-    );
-  }, [store?.paymentConfig]);
+  // Metode pembayaran online dari Kroomoney (biaya dihitung untuk total saat ini).
+  const kmMethods = useKroomoneyMethods({ amount: total, enabled: sampleItems.length > 0 && total > 0 });
+  const selectedMethod = kmMethods.methods.find((m) => m.code === selectedPaymentId) || null;
 
-  // Active payment options
-  const paymentOptions = useMemo(() => {
-    const options: { id: string; name: string; description: string; badge?: string; type: 'cod' | 'manual' | 'gateway' }[] = [];
-
-    // 1. Bayar di Tempat (COD)
-    if (paymentConfig.enableCod) {
-      options.push({
-        id: 'cod',
-        name: isEn ? 'Cash on Delivery (COD)' : 'Bayar di Tempat (COD / Tunai)',
-        description:
-          paymentConfig.codInstructions ||
-          (isEn
-            ? 'Pay with cash directly to the courier or seller when package arrives.'
-            : 'Bayar secara tunai kepada kurir atau penjual saat barang tiba di alamat Anda.'),
-        badge: isEn ? 'COD Cash' : 'COD Tunai',
-        type: 'cod',
-      });
-    }
-
-    // 2. QRIS Statis & Transfer Bank Langsung Milik Toko
-    if (paymentConfig.enableManualTransfer) {
-      const bankDetails = paymentConfig.manualBankAccountNumber
-        ? `${paymentConfig.manualBankName || 'Bank'} (${paymentConfig.manualBankAccountNumber} ${isEn ? 'held by' : 'a.n'} ${paymentConfig.manualBankAccountHolder || store?.name || (isEn ? 'Store' : 'Toko')})`
-        : (isEn ? 'Store Account / QRIS Code' : 'Rekening Toko / Barcode QRIS');
-
-      options.push({
-        id: 'manual_transfer',
-        name: isEn ? 'Direct Bank Transfer / QRIS' : 'QRIS & Transfer Bank Langsung Milik Toko',
-        description: isEn
-          ? `Transfer directly to ${bankDetails} or scan the store QRIS, then click "I Have Paid" so the seller can check your payment.`
-          : `Transfer langsung ke ${bankDetails} atau scan QRIS toko, lalu klik "Saya Sudah Bayar" agar penjual memeriksa pembayaran Anda.`,
-        badge: isEn ? '0% Gateway Fee' : '0% Biaya Gateway',
-        type: 'manual',
-      });
-    }
-
-    // 3. Automated Gateway Channels (Duitku / Midtrans)
-    if (isGatewayEnabledOnPlatform && paymentConfig.enablePaymentGateway) {
-      const channelsToRender =
-        activePaymentChannels.filter((c) => c.isEnabled).length > 0
-          ? activePaymentChannels.filter((c) => c.isEnabled)
-          : [
-              { id: 'qris', name: 'QRIS Real-Time (Scan Otomatis GoPay, OVO, DANA, ShopeePay)', category: 'ewallet_qris', isEnabled: true, description: 'Bayar instan via scan kode QRIS otomatis dari m-Banking atau E-Wallet mana pun.' },
-              { id: 'bca_va', name: 'BCA Virtual Account', category: 'virtual_account', isEnabled: true, description: 'Transfer langsung via BCA Mobile / KlikBCA verifikasi otomatis 24 jam.' },
-              { id: 'mandiri_va', name: 'Mandiri Virtual Account', category: 'virtual_account', isEnabled: true, description: 'Transfer langsung via Livin by Mandiri verifikasi otomatis.' },
-              { id: 'bri_va', name: 'BRI Virtual Account (BRIVA)', category: 'virtual_account', isEnabled: true, description: 'Transfer langsung via BRImo atau ATM BRI verifikasi otomatis.' },
-            ];
-
-      channelsToRender.forEach((channel) => {
-        const localizedName = getLocalizedChannelName(channel.id, channel.name, language);
-        const localizedDesc = getLocalizedChannelDescription(channel.id, channel.description, language);
-
-        if (channel.id === 'qris') {
-          options.push({
-            id: 'qris',
-            name: isEn ? 'QRIS Real-Time (Instant Scan GoPay, OVO, DANA, ShopeePay)' : 'QRIS Real-Time (Scan Otomatis GoPay, OVO, DANA, ShopeePay)',
-            description: localizedDesc || (isEn ? 'Pay instantly by scanning the automatic QRIS code from any m-Banking or E-Wallet app.' : 'Bayar instan via scan kode QRIS otomatis dari aplikasi m-Banking atau E-Wallet mana pun.'),
-            badge: isEn ? 'Instant' : 'Instan Otomatis',
-            type: 'gateway',
-          });
-        } else if (channel.id === 'gopay') {
-          options.push({ id: 'gopay', name: localizedName, description: localizedDesc, badge: 'E-Wallet', type: 'gateway' });
-        } else if (channel.id === 'shopeepay') {
-          options.push({ id: 'shopeepay', name: localizedName, description: localizedDesc, badge: 'E-Wallet', type: 'gateway' });
-        } else if (channel.category === 'virtual_account' || channel.id.includes('va')) {
-          options.push({
-            id: channel.id,
-            name: localizedName,
-            description: localizedDesc || (isEn ? 'Automatic transfer with instant 24/7 verification.' : 'Transfer otomatis dengan verifikasi instan 24 jam tanpa perlu upload bukti transfer.'),
-            badge: isEn ? 'Automatic 24/7' : 'Otomatis 24 Jam',
-            type: 'gateway',
-          });
-        } else if (channel.id === 'credit_card') {
-          options.push({
-            id: 'credit_card',
-            name: isEn ? 'Credit / Debit Card Online (Visa, Mastercard, JCB)' : 'Kartu Kredit / Debit Online (Visa, Mastercard, JCB)',
-            description: localizedDesc || (isEn ? 'Encrypted online payment protected by 3D Secure OTP.' : 'Pembayaran online terenkripsi dengan proteksi 3D Secure OTP.'),
-            badge: '3D Secure',
-            type: 'gateway',
-          });
-        } else {
-          options.push({
-            id: channel.id,
-            name: localizedName,
-            description: localizedDesc || (isEn ? 'Official payment via the Duitku gateway.' : 'Pembayaran resmi melalui gerbang Duitku.'),
-            badge: isEn ? 'Automatic' : 'Otomatis',
-            type: 'gateway',
-          });
-        }
-      });
-    }
-
-    if (options.length === 0) {
-      options.push({
-        id: 'cod',
-        name: isEn ? 'Cash on Delivery (COD)' : 'Bayar di Tempat (COD)',
-        description: isEn ? 'Pay with cash directly to the courier when the package arrives.' : 'Bayar secara tunai langsung kepada kurir saat barang tiba.',
-        badge: isEn ? 'COD Cash' : 'COD Tunai',
-        type: 'cod',
-      });
-    }
-
-    return options;
-  }, [paymentConfig, activePaymentChannels, language, isEn, store?.name, isGatewayEnabledOnPlatform]);
-
-  // Sync selectedPaymentId with available options
+  // Jaga agar metode terpilih selalu ada di daftar.
   useEffect(() => {
-    if (paymentOptions.length > 0) {
-      const exists = paymentOptions.some((p) => p.id === selectedPaymentId);
-      if (!exists) {
-        setSelectedPaymentId(paymentOptions[0].id);
-      }
+    if (kmMethods.methods.length > 0 && !kmMethods.methods.some((m) => m.code === selectedPaymentId)) {
+      setSelectedPaymentId(kmMethods.methods[0].code);
     }
-  }, [paymentOptions, selectedPaymentId]);
+  }, [kmMethods.methods, selectedPaymentId]);
 
   // Cascading Address Selection Handlers
   const handleProvinceChange = async (provId: string) => {
@@ -711,111 +524,35 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       return;
     }
 
-    if (paymentOptions.length === 0) {
-      alert(isEn ? 'There are no active payment methods at this store.' : 'Tidak ada metode pembayaran yang aktif di toko ini.');
+    if (kmMethods.methodRequired && !selectedMethod) {
+      alert(isEn ? 'Please choose a payment method.' : 'Silakan pilih metode pembayaran.');
       return;
     }
 
-    const selectedOption = paymentOptions.find((p) => p.id === selectedPaymentId) || paymentOptions[0];
-
-    // 1. Direct COD Checkout (Bayar Tunai di Tempat)
-    if (selectedOption?.type === 'cod' || selectedPaymentId === 'cod') {
-      setIsSubmitting(true);
-      try {
-        completeOrder(await createOrderRecord('Bayar di Tempat (COD)'));
-      } catch (err: any) {
-        console.error('COD checkout error:', err);
-        alert((isEn ? 'Failed to process COD order: ' : 'Gagal memproses pesanan COD: ') + (err?.message || (isEn ? 'Please try again.' : 'Silakan coba lagi.')));
-      } finally {
-        setIsSubmitting(false);
-      }
-      return;
-    }
-
-    // 2. Direct QRIS & Transfer Bank Langsung Milik Toko
-    if (selectedOption?.type === 'manual' || selectedPaymentId === 'manual_transfer') {
-      setIsSubmitting(true);
-      try {
-        const title = `QRIS & Transfer Bank Langsung (${paymentConfig.manualBankName || 'Toko'})`;
-        completeOrder(await createOrderRecord(title));
-      } catch (err: any) {
-        console.error('Manual transfer checkout error:', err);
-        alert((isEn ? 'Failed to process order: ' : 'Gagal memproses pesanan: ') + (err?.message || (isEn ? 'Please try again.' : 'Silakan coba lagi.')));
-      } finally {
-        setIsSubmitting(false);
-      }
-      return;
-    }
-
-    // 3. Automated Gateway (Duitku)
+    // Semua pesanan dibayar online lewat Kroomoney. Tab pembayaran dibuka sinkron di sini agar
+    // tidak diblokir browser, lalu diarahkan ke halaman bayar setelah pesanan & tagihan dibuat.
     setIsSubmitting(true);
+    const tab = openPaymentTab();
     try {
-      const duitkuMethod = mapPaymentIdToDuitkuMethod(selectedPaymentId);
-      const methodLabel = selectedOption?.name || 'Payment Gateway';
+      const methodLabel = selectedMethod?.name || 'Online';
       const orderKey = JSON.stringify([
         sampleItems.map((s) => [s.id, s.quantity || 1]),
         shippingFee,
         voucher.code || '',
-        selectedPaymentId,
         customerName.trim(),
         customerPhone.trim(),
         selectedPostalCode,
       ]);
-      // Pesanan dibuat dulu (belum dibayar); nominal tagihan diambil dari total versi database.
+      // Pesanan dibuat dulu (belum dibayar); nominal tagihan diambil server dari total database.
       const order =
         pendingGatewayOrderRef.current?.key === orderKey
           ? pendingGatewayOrderRef.current.order
-          : await createOrderRecord(`Duitku (${methodLabel})`);
+          : await createOrderRecord(`Kroomoney (${methodLabel})`.slice(0, 120));
       pendingGatewayOrderRef.current = { key: orderKey, order };
-      // Sufiks unik per percobaan bayar; server mencocokkan awalan dengan nomor pesanan.
-      const orderId = `${order.orderNumber}-${Date.now().toString(36)}`;
-
-      await duitkuService.payWithDuitku(
-        {
-          orderId,
-          grossAmount: order.grandTotal,
-          customerName: customerName.trim(),
-          customerEmail: customerEmail.trim() || 'customer@example.com',
-          customerPhone: customerPhone.trim(),
-          paymentMethod: duitkuMethod,
-          productDetails: `Pesanan ${order.orderNumber} - ${store?.name || 'Store'}`,
-          // Rincian memakai harga dari database agar jumlahnya sama dengan total tagihan.
-          items: [
-            ...order.items.map((it) => ({
-              id: it.productId,
-              name: it.productName,
-              price: it.price,
-              quantity: it.quantity,
-            })),
-            {
-              id: 'shipping-charge',
-              name: `Ongkir (${selectedRate?.courier_name || 'Pengiriman'})`,
-              price: order.shippingCost,
-              quantity: 1,
-            },
-          ],
-        },
-        {
-          onSuccess: async () => {
-            const paid = await orderService.confirmGatewayPayment(order, orderId);
-            completeOrder(paid ? { ...order, paymentStatus: 'Sudah Dibayar', shippingStatus: 'Diproses' } : order);
-            setIsSubmitting(false);
-          },
-          onPending: async () => {
-            completeOrder(order);
-            setIsSubmitting(false);
-          },
-          onError: (err) => {
-            console.error('Duitku payment notice:', err);
-            setIsSubmitting(false);
-            alert((isEn ? 'Payment issue: ' : 'Kendala pembayaran: ') + (err?.statusMessage || (isEn ? 'The payment was cancelled or ran into a problem. Please try again.' : 'Pembayaran dibatalkan atau terjadi kendala. Silakan coba lagi.')));
-          },
-          onClose: () => {
-            setIsSubmitting(false);
-          },
-        }
-      );
+      setPaymentTab(tab);
+      completeOrder(order);
     } catch (err: any) {
+      if (tab && !tab.closed) tab.close();
       console.error('Checkout error:', err);
       alert((isEn ? 'A problem occurred while processing the order: ' : 'Terjadi kendala saat memproses pesanan: ') + (err?.message || (isEn ? 'Please try again.' : 'Silakan coba kembali.')));
     } finally {
@@ -840,89 +577,58 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       const courierInfo = selectedRate
         ? `${selectedRate.courier_name} (${selectedRate.courier_service_name})`
         : (isEn ? 'Standard Shipping' : 'Pengiriman Standar');
-      const selectedPaymentName =
-        paymentOptions.find((p) => p.id === selectedPaymentId)?.name || (isEn ? 'Payment Method' : 'Metode Pembayaran');
-
-      const isCodOrder = createdOrder?.paymentMethod?.includes('COD') || selectedPaymentId === 'cod';
-      const isManualTransfer =
-        createdOrder?.paymentMethod?.includes('Transfer') ||
-        createdOrder?.paymentMethod?.includes('QRIS & Transfer') ||
-        selectedPaymentId === 'manual_transfer';
-
+      const selectedPaymentName = selectedMethod?.name || (isEn ? 'Online payment (Kroomoney)' : 'Pembayaran online (Kroomoney)');
+      const isPaid = createdOrder?.paymentStatus === 'Sudah Dibayar';
 
       return (
         <div className="py-12 sm:py-20 px-4 sm:px-6 max-w-2xl mx-auto text-center font-sans">
           <div className="p-6 sm:p-10 rounded-[var(--sf-radius)] bg-[var(--sf-card)] border border-[var(--sf-border)] shadow-xl space-y-6">
             <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto border ${
-              isCodOrder
-                ? 'bg-amber-50 text-amber-600 border-amber-200'
-                : isManualTransfer
-                ? 'bg-[var(--sf-primary-soft)] text-[var(--sf-primary)] border-[var(--sf-primary-border)]'
-                : 'bg-emerald-50 text-emerald-600 border-emerald-200'
+              isPaid ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-[var(--sf-primary-soft)] text-[var(--sf-primary)] border-[var(--sf-primary-border)]'
             }`}>
-              {isCodOrder ? (
-                <Banknote className="w-8 h-8 stroke-[2.5]" />
-              ) : isManualTransfer ? (
-                <QrCode className="w-8 h-8 stroke-[2.5]" />
-              ) : (
-                <Check className="w-8 h-8 stroke-[2.5]" />
-              )}
+              {isPaid ? <Check className="w-8 h-8 stroke-[2.5]" /> : <CreditCard className="w-8 h-8 stroke-[2.5]" />}
             </div>
 
             <div className="space-y-1">
               <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--sf-text)] tracking-tight">
-                {isCodOrder
-                  ? (isEn ? 'COD Order Received Successfully!' : 'Pesanan COD Berhasil Diterima!')
-                  : isManualTransfer
-                  ? (isEn ? 'Order Received! Complete Your Payment' : 'Pesanan Diterima! Selesaikan Pembayaran')
-                  : (isEn ? 'Order Processed Successfully!' : 'Pesanan Berhasil Diproses!')}
+                {isPaid
+                  ? (isEn ? 'Payment Received!' : 'Pembayaran Diterima!')
+                  : (isEn ? 'Order Received! Complete Your Payment' : 'Pesanan Diterima! Selesaikan Pembayaran')}
               </h1>
               <p className="text-sm font-medium text-[var(--sf-muted)]">
                 {isEn ? 'Order Number:' : 'Nomor Pesanan:'} <span className="font-bold font-mono text-[var(--sf-text)]">{orderNum}</span>
               </p>
             </div>
 
-            {/* Instruction Box for COD */}
-            {isCodOrder && (
-              <div className="p-4 rounded-[var(--sf-radius)] bg-amber-50/80 border border-amber-200/80 text-left text-xs text-amber-900 space-y-1.5">
-                <div className="flex items-center gap-2 font-bold text-amber-950">
-                  <Banknote className="w-4 h-4 text-amber-700" />
-                  <span>{isEn ? 'Cash Payment Instructions (COD)' : 'Petunjuk Pembayaran Tunai (COD)'}</span>
-                </div>
-                <p className="leading-relaxed">
-                  {paymentConfig.codInstructions || (isEn ? 'Prepare the exact cash amount when the courier or seller delivers your order.' : 'Siapkan uang tunai pas saat barang diantar oleh kurir atau penjual.')}
-                </p>
-                <p className="text-[11px] text-amber-800 font-medium pt-1">
-                  {isEn ? 'Amount to pay:' : 'Total yang harus dibayarkan:'}{' '}
-                  <strong className="text-amber-950 text-sm">Rp {total.toLocaleString('id-ID')}</strong>
-                </p>
-              </div>
+            {/* Pembayaran online Kroomoney */}
+            {createdOrder?.orderNumber && (
+              <KroomoneyPayPanel
+                baseId={createdOrder.orderNumber}
+                amount={total}
+                paymentMethod={selectedMethod?.code || undefined}
+                methodName={selectedMethod?.name}
+                autoStart={!isPaid}
+                preopenedTab={paymentTab}
+                alreadyPaid={isPaid}
+                onPaid={() =>
+                  setCreatedOrder((current) =>
+                    current ? { ...current, paymentStatus: 'Sudah Dibayar', shippingStatus: 'Diproses' } : current,
+                  )
+                }
+              />
             )}
-
-            {/* Instruction Box for Manual Transfer / QRIS */}
-            {isManualTransfer && <ManualPaymentDetails paymentConfig={paymentConfig} total={total} storeId={store?.id} />}
 
             {/* General Manifest Details */}
             <div className="p-5 bg-[var(--sf-subtle)] rounded-[var(--sf-radius)] text-left text-xs text-[var(--sf-text-soft)] space-y-2.5 border border-[var(--sf-border)]">
               <div className="flex justify-between items-center pb-2 border-b border-[var(--sf-border)]">
                 <span className="font-semibold text-[var(--sf-text-soft)]">{isEn ? 'Transaction Status:' : 'Status Transaksi:'}</span>
                 <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
-                  isCodOrder
-                    ? 'bg-amber-100 text-amber-800'
-                    : isManualTransfer
-                    ? 'bg-[var(--sf-primary-soft)] text-[var(--sf-primary-strong)]'
-                    : 'bg-emerald-100 text-emerald-800'
+                  isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-[var(--sf-primary-soft)] text-[var(--sf-primary-strong)]'
                 }`}>
-                  {isCodOrder
-                    ? (isEn ? 'Awaiting Delivery (COD)' : 'Menunggu Pengantaran (COD)')
-                    : isManualTransfer
-                    ? createdOrder?.paymentConfirmedAt
-                      ? (isEn ? 'Awaiting Seller Review' : 'Menunggu Pengecekan Penjual')
-                      : (isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran')
-                    : (isEn ? 'Automatically Confirmed' : 'Terkonfirmasi Otomatis')}
+                  {isPaid ? (isEn ? 'Paid' : 'Lunas') : (isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran')}
                 </span>
               </div>
-              {createdOrder && getPaymentDeadline(createdOrder) && (
+              {!isPaid && createdOrder && getPaymentDeadline(createdOrder) && (
                 <p className="p-2.5 rounded-[var(--sf-radius)] bg-amber-50 border border-amber-200 text-amber-900 font-medium leading-relaxed">
                   {isEn
                     ? `Please pay before ${new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(getPaymentDeadline(createdOrder)!)}. Unpaid orders are cancelled automatically after ${PAYMENT_WINDOW_HOURS} hours.`
@@ -941,36 +647,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
             {/* Action Buttons */}
             <div className="space-y-2.5 pt-1">
-              {isManualTransfer ? (
-                createdOrder?.paymentConfirmedAt ? (
-                  <div className="w-full p-4 rounded-[var(--sf-radius)] bg-emerald-50 border border-emerald-200 text-left flex items-start gap-3">
-                    <Check className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-bold text-emerald-900">{isEn ? 'Payment proof sent' : 'Bukti pembayaran terkirim'}</p>
-                      <p className="text-xs text-emerald-800 leading-relaxed">
-                        {isEn
-                          ? 'The seller will check your payment. Your order will be processed once the payment is confirmed.'
-                          : 'Penjual akan memeriksa pembayaran Anda. Pesanan diproses setelah pembayaran dinyatakan lunas.'}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  createdOrder?.id && createdOrder.storeId ? (
-                    <PaymentProofUpload
-                      orderId={createdOrder.id}
-                      orderNumber={createdOrder.orderNumber}
-                      storeId={createdOrder.storeId}
-                      total={total}
-                      onSubmitted={({ url, paymentConfirmedAt }) =>
-                        setCreatedOrder((current) =>
-                          current ? { ...current, paymentConfirmedAt, paymentProofUrl: url } : current,
-                        )
-                      }
-                    />
-                  ) : null
-                )
-              ) : null}
-
               <div className="flex flex-col sm:flex-row items-center gap-3">
                 <button
                   onClick={() => (onNavigate ? onNavigate('track_order') : null)}
@@ -1387,33 +1063,28 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                       <h3 className="text-sm font-bold text-[var(--sf-text)]">{isEn ? '2. Payment Method' : '2. Metode Pembayaran'}</h3>
                     </div>
                     <span className="text-[10px] font-bold text-[var(--sf-primary)] bg-[var(--sf-primary-soft)] px-2 py-0.5 rounded-full border border-[var(--sf-primary-border)] uppercase tracking-wider">
-                      {paymentOptions.find((p) => p.id === selectedPaymentId)?.badge || (isEn ? 'Store Choice' : 'Pilihan Toko')}
+                      Kroomoney
                     </span>
                   </div>
 
                   <div className="space-y-2">
-                    <div className="relative">
-                      <SearchableSelect
-                        value={selectedPaymentId}
-                        onChange={(e) => setSelectedPaymentId(e.target.value)}
-                        className="w-full appearance-none px-3.5 py-2.5 rounded-[var(--sf-radius)] border border-[var(--sf-border)] text-xs font-semibold text-[var(--sf-text)] bg-[var(--sf-card)] focus:outline-none focus:ring-2 focus:ring-[var(--sf-primary)] focus:border-transparent transition cursor-pointer pr-9 shadow-2xs"
-                      >
-                        {paymentOptions.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.name}
-                          </option>
-                        ))}
-                      </SearchableSelect>
-                      <ChevronDown className="w-4 h-4 text-[var(--sf-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-
-                    <div className="p-2.5 bg-[var(--sf-subtle)] rounded-[var(--sf-radius)] border border-[var(--sf-border)] text-[11px] text-[var(--sf-text-soft)] flex items-start gap-2">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                      <span className="leading-relaxed">
-                        {paymentOptions.find((p) => p.id === selectedPaymentId)?.description ||
-                          (isEn ? 'Official payment connected directly to the Duitku gateway with instant verification.' : 'Pembayaran resmi terhubung langsung ke gerbang Duitku dengan verifikasi instan.')}
-                      </span>
-                    </div>
+                    <KroomoneyMethodPicker
+                      methods={kmMethods.methods}
+                      methodRequired={kmMethods.methodRequired}
+                      sandbox={kmMethods.sandbox}
+                      loading={kmMethods.loading}
+                      error={kmMethods.error}
+                      selected={selectedPaymentId}
+                      onSelect={setSelectedPaymentId}
+                      onRetry={kmMethods.reload}
+                    />
+                    {selectedMethod && selectedMethod.fee > 0 && (
+                      <p className="text-[11px] text-[var(--sf-muted)]">
+                        {isEn
+                          ? `A payment fee of Rp ${selectedMethod.fee.toLocaleString('id-ID')} may be added on the payment page.`
+                          : `Biaya layanan pembayaran Rp ${selectedMethod.fee.toLocaleString('id-ID')} dapat ditambahkan di halaman pembayaran.`}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1478,7 +1149,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 <div className="pt-2 space-y-2.5">
                   <button
                     type="button"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || (kmMethods.methodRequired && !selectedMethod)}
                     onClick={handleProcessCheckout}
                     className="w-full py-3.5 px-4 bg-[var(--sf-primary)] hover:bg-[var(--sf-primary)] active:scale-[0.99] text-white rounded-[var(--sf-radius)] font-bold text-sm transition shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2"
                   >
@@ -1486,16 +1157,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span>{isEn ? 'Processing Order...' : 'Memproses Pesanan...'}</span>
-                      </>
-                    ) : selectedPaymentId === 'cod' ? (
-                      <>
-                        <Banknote className="w-4 h-4" />
-                        <span>{isEn ? 'Order Now (Pay COD)' : 'Pesan Sekarang (Bayar COD)'} • Rp {total.toLocaleString('id-ID')}</span>
-                      </>
-                    ) : selectedPaymentId === 'manual_transfer' ? (
-                      <>
-                        <QrCode className="w-4 h-4" />
-                        <span>{isEn ? 'Continue to Transfer Payment' : 'Lanjut Pembayaran Transfer'} • Rp {total.toLocaleString('id-ID')}</span>
                       </>
                     ) : (
                       <>
@@ -1508,11 +1169,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--sf-muted)] font-medium">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                     <span>
-                      {selectedPaymentId === 'cod'
-                        ? (isEn ? 'Secure Cash on Delivery (COD) Transaction' : 'Transaksi Aman Bayar di Tempat (COD)')
-                        : selectedPaymentId === 'manual_transfer'
-                        ? (isEn ? "Direct Transfer to the Store's Official Account" : 'Transfer Langsung ke Rekening Resmi Toko')
-                        : (isEn ? 'Official & Encrypted Automatic Payment Gateway' : 'Gerbang Pembayaran Otomatis Resmi & Terenkripsi')}
+                      {isEn ? 'Secure online payment via Kroomoney' : 'Pembayaran online aman via Kroomoney'}
                     </span>
                   </div>
                 </div>

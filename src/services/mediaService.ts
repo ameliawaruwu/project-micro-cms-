@@ -5,7 +5,7 @@ import { sessionHeaders } from './supabaseClient';
  * Backend yang memegang API key CDN dan memeriksa sesi login serta hak atas toko.
  */
 /** `platform` = logo platform LapakQ, hanya untuk super admin. */
-export type MediaKind = 'product' | 'logo' | 'qris' | 'layout' | 'avatar' | 'platform';
+export type MediaKind = 'product' | 'logo' | 'qris' | 'layout' | 'avatar' | 'platform' | 'withdrawal_proof';
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 

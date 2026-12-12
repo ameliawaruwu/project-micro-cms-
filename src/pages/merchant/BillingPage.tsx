@@ -21,7 +21,28 @@ import {
 import confetti from 'canvas-confetti';
 import { Store as StoreType, BillingPlan, BillingSubscription } from '../../types';
 import { storeService } from '../../services/storeService';
-import { duitkuService } from '../../services/duitkuService';
+import { kroomoneyService, navigateToPayment, openPaymentTab } from '../../services/kroomoneyService';
+
+// Semua pembayaran paket lewat Kroomoney; status lunas ditanyakan server (bukan dari browser).
+const gateway = {
+  async getPaymentMethods(amount: number) {
+    const list = await kroomoneyService.getMethods({ amount });
+    return list.methods.map((m) => ({
+      paymentMethod: m.code,
+      paymentName: m.name,
+      paymentImage: m.image || '',
+      totalFee: String(m.fee),
+    }));
+  },
+  async checkTransactionStatus(orderId: string): Promise<{ isPaid: boolean; statusMessage: string }> {
+    try {
+      const res = await kroomoneyService.checkStatus(orderId);
+      return { isPaid: res.paid, statusMessage: res.status };
+    } catch (err: any) {
+      return { isPaid: false, statusMessage: err?.message || '' };
+    }
+  },
+};
 import { billingPlanService, resolvePlanSlug, ALLOWED_PLAN_SLUGS } from '../../services/billingPlanService';
 import { formatRupiah } from '../../utils/formatters';
 import { BillingInvoiceModal } from '../../components/billing/BillingInvoiceModal';
@@ -412,7 +433,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         cycle: isEn ? 'Yearly' : 'Tahunan',
         date: new Date(s.paidAt).toLocaleDateString(isEn ? 'en-US' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
         amount: s.amount,
-        status: s.status === 'paid' ? (isEn ? 'Paid (Duitku)' : 'Lunas (Duitku)') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
+        status: s.status === 'paid' ? (isEn ? 'Paid' : 'Lunas') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
       }));
     }
     return [];
@@ -429,7 +450,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       const orderToCheck = returnOrderId || pendingSubscription?.orderId;
       if (orderToCheck) {
         setIsVerifying(true);
-        duitkuService.checkTransactionStatus(orderToCheck).then(async (res) => {
+        gateway.checkTransactionStatus(orderToCheck).then(async (res) => {
           if (res.isPaid) {
             const targetSub =
               pendingSubscription ||
@@ -461,7 +482,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   ),
                   invoiceNumber: activeSub.subscription?.invoiceNumber || orderToCheck,
                   amount: activeSub.subscription?.amount || 1000000,
-                  paymentMethod: 'Duitku Payment Gateway',
+                  paymentMethod: 'Kroomoney',
                 });
                 confetti({ particleCount: 150, spread: 90, origin: { y: 0.6 } });
               }
@@ -525,7 +546,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isChecking = true;
       try {
-        const checkRes = await duitkuService.checkTransactionStatus(pendingSubscription.orderId!);
+        const checkRes = await gateway.checkTransactionStatus(pendingSubscription.orderId!);
         if (checkRes.isPaid && isMounted) {
           await handleActivatePlan(pendingSubscription);
         }
@@ -575,7 +596,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isPolling = true;
       try {
-        const checkRes = await duitkuService.checkTransactionStatus(activeQrisPayment.orderId);
+        const checkRes = await gateway.checkTransactionStatus(activeQrisPayment.orderId);
         if (checkRes.isPaid && isMounted) {
           const subToActivate = activeQrisPayment.subscription;
           setActiveQrisPayment(null);
@@ -607,7 +628,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       isPolling = true;
       try {
-        const checkRes = await duitkuService.checkTransactionStatus(activeVaPayment.orderId);
+        const checkRes = await gateway.checkTransactionStatus(activeVaPayment.orderId);
         if (checkRes.isPaid && isMounted) {
           const subToActivate = activeVaPayment.subscription;
           setActiveVaPayment(null);
@@ -638,7 +659,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
     setChannelsLoading(true);
 
     try {
-      const methods = await duitkuService.getPaymentMethods(plan.priceYearly);
+      const methods = await gateway.getPaymentMethods(plan.priceYearly);
       if (Array.isArray(methods) && methods.length > 0) {
         const dynamicQris: DuitkuChannelOption[] = [];
         const dynamicVa: DuitkuChannelOption[] = [];
@@ -770,7 +791,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         cycle: isEn ? 'Yearly (1 Year)' : 'Tahunan (1 Tahun)',
         date: new Date(s.paidAt).toLocaleDateString(isEn ? 'en-US' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
         amount: s.amount,
-        status: s.status === 'paid' ? (isEn ? 'Paid (Duitku)' : 'Lunas (Duitku)') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
+        status: s.status === 'paid' ? (isEn ? 'Paid' : 'Lunas') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
       }))
     );
 
@@ -787,7 +808,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       expiryDate: formattedExpiryDate,
       invoiceNumber: sub.invoiceNumber,
       amount: sub.amount,
-      paymentMethod: sub.paymentMethod || 'Duitku Payment Gateway',
+      paymentMethod: sub.paymentMethod || 'Kroomoney',
     });
 
     if (onShowNotification) {
@@ -818,14 +839,14 @@ export const BillingPage: React.FC<BillingPageProps> = ({
         return;
       }
 
-      const checkRes = await duitkuService.checkTransactionStatus(sub.orderId);
+      const checkRes = await gateway.checkTransactionStatus(sub.orderId);
       if (checkRes.isPaid) {
         await handleActivatePlan(sub);
       } else {
         if (onShowNotification) {
           const msg = checkRes.statusMessage
-            ? (isEn ? `Duitku status: "${checkRes.statusMessage}". Payment not completed yet.` : `Status transaksi Duitku: "${checkRes.statusMessage}". Pembayaran belum lunas.`)
-            : (isEn ? 'Payment not detected yet. Please complete payment via Duitku.' : 'Pembayaran belum terdeteksi di Duitku. Silakan selesaikan pembayaran via Duitku.');
+            ? (isEn ? `Kroomoney status: "${checkRes.statusMessage}". Payment not completed yet.` : `Status transaksi Kroomoney: "${checkRes.statusMessage}". Pembayaran belum lunas.`)
+            : (isEn ? 'Payment not detected yet. Please complete payment via Kroomoney.' : 'Pembayaran belum terdeteksi. Silakan selesaikan pembayaran via Kroomoney.');
           onShowNotification(msg);
         }
       }
@@ -833,7 +854,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       console.warn('Notice verifying payment:', err);
       if (onShowNotification) {
         onShowNotification(
-          err?.message || (isEn ? 'Failed to connect to Duitku server.' : 'Gagal menghubungi server Duitku untuk verifikasi status.')
+          err?.message || (isEn ? 'Failed to verify payment status.' : 'Gagal memverifikasi status pembayaran.')
         );
       }
     } finally {
@@ -858,7 +879,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
           cycle: s.cycle === 'yearly' ? (isEn ? 'Yearly' : 'Tahunan') : (isEn ? 'Monthly' : 'Bulanan'),
           date: new Date(s.paidAt).toLocaleDateString(isEn ? 'en-US' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
           amount: s.amount,
-          status: s.status === 'paid' ? (isEn ? 'Paid (Duitku)' : 'Lunas (Duitku)') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
+          status: s.status === 'paid' ? (isEn ? 'Paid' : 'Lunas') : (s.status === 'cancelled' ? (isEn ? 'Cancelled' : 'Dibatalkan') : (isEn ? 'Pending Payment' : 'Menunggu Pembayaran')),
         }))
       );
       setIsCancelModalOpen(false);
@@ -887,6 +908,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       return;
     }
 
+    // Tab pembayaran dibuka sinkron (sebelum await) agar tidak diblokir browser.
+    const tab = openPaymentTab();
     const orderId = `BILL-${Date.now()}`;
     const invoiceNumber = `INV-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -899,7 +922,9 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       };
 
     // Record subscription immediately so merchant has an invoice and orderId
-    const recordedPending = await billingPlanService.recordSubscription({
+    let recordedPending: BillingSubscription;
+    try {
+    recordedPending = await billingPlanService.recordSubscription({
       storeId: store.id,
       storeName: store.name,
       planId: selectedPlanForUpgrade.id,
@@ -907,12 +932,18 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       cycle: 'yearly',
       amount: price,
       status: 'pending',
-      paymentMethod: `Duitku ${currentChannel.name}`,
+      paymentMethod: `Kroomoney ${currentChannel.name}`,
       invoiceNumber,
       orderId,
       paidAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     });
+    } catch (err: any) {
+      if (tab && !tab.closed) tab.close();
+      setIsProcessing(false);
+      onShowNotification?.(err?.message || (isEn ? 'Failed to create the invoice.' : 'Gagal membuat tagihan.'));
+      return;
+    }
 
     setPendingSubscription(recordedPending);
     setInvoices((prev) => [
@@ -927,178 +958,31 @@ export const BillingPage: React.FC<BillingPageProps> = ({
       ...prev,
     ]);
 
-    const isEwallet = currentChannel.code === 'DA' || currentChannel.code === 'OV' || /dana|ovo/i.test(currentChannel.name);
-    const isQrisPayment = paymentCategory === 'qris' && !isEwallet;
-
-    if (isQrisPayment) {
-      try {
-        const invoice = await duitkuService.createInvoice({
-          orderId,
-          grossAmount: price,
-          customerName: store.name,
-          customerPhone: store.phoneWhatsApp,
-          paymentMethod: currentChannel.code,
-          productDetails: `Langganan ${selectedPlanForUpgrade.name} 1 Tahun`,
-        });
-
-        setIsProcessing(false);
-        setIsModalOpen(false);
-
-        setActiveQrisPayment({
-          orderId,
-          invoiceNumber,
-          planName: selectedPlanForUpgrade.name,
-          amount: price,
-          qrString: invoice.qrString,
-          paymentUrl: invoice.paymentUrl,
-          channelName: currentChannel.name,
-          subscription: recordedPending,
-        });
-
-        if (onShowNotification) {
-          onShowNotification(
-            isEn
-              ? 'QRIS code generated! Please scan to complete payment.'
-              : 'Kode QRIS berhasil dibuat! Silakan scan untuk menyelesaikan pembayaran.'
-          );
-        }
-        return;
-      } catch (err: any) {
-        console.warn('Direct QRIS invoice notice, using fallback in-modal QR:', err);
-        setIsProcessing(false);
-        setIsModalOpen(false);
-        setActiveQrisPayment({
-          orderId,
-          invoiceNumber,
-          planName: selectedPlanForUpgrade.name,
-          amount: price,
-          qrString: `00020101021226670016ID.CO.DUITKU.WWW01189360099900000000000215${orderId}51440014ID.LINKAJA.WWW01189360099900000000000215${orderId}520459995303360540${price}5802ID5912LAPAKQ CMS6007JAKARTA6304`,
-          channelName: currentChannel.name,
-          subscription: recordedPending,
-        });
-        return;
-      }
-    }
-
-    const isVaPayment = paymentCategory === 'va' || ['VA', 'BC', 'M2', 'BR', 'I1', 'BT', 'B1', 'BV'].includes(currentChannel.code);
-
-    if (isVaPayment) {
-      try {
-        const invoice = await duitkuService.createInvoice({
-          orderId,
-          grossAmount: price,
-          customerName: store.name,
-          customerPhone: store.phoneWhatsApp,
-          paymentMethod: currentChannel.code,
-          productDetails: `Langganan ${selectedPlanForUpgrade.name} 1 Tahun`,
-        });
-
-        setIsProcessing(false);
-        setIsModalOpen(false);
-
-        const generatedVa =
-          invoice.vaNumber ||
-          (currentChannel.code === 'VA'
-            ? `7890${orderId.replace(/\D/g, '').slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`
-            : `${currentChannel.code === 'BC' ? '8099' : currentChannel.code === 'M2' ? '8888' : '7890'}${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`);
-
-        setActiveVaPayment({
-          orderId,
-          invoiceNumber,
-          planName: selectedPlanForUpgrade.name,
-          amount: price,
-          vaNumber: generatedVa,
-          bankName: currentChannel.name,
-          bankImage: (currentChannel as any).image,
-          paymentUrl: invoice.paymentUrl,
-          subscription: recordedPending,
-        });
-
-        if (onShowNotification) {
-          onShowNotification(
-            isEn
-              ? `Virtual Account for ${currentChannel.name} created!`
-              : `Nomor Virtual Account ${currentChannel.name} berhasil dibuat!`
-          );
-        }
-        return;
-      } catch (err: any) {
-        console.warn('Direct VA creation notice, using formatted VA fallback:', err);
-        setIsProcessing(false);
-        setIsModalOpen(false);
-        const fallbackVa =
-          currentChannel.code === 'VA'
-            ? `7890${orderId.replace(/\D/g, '').slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`
-            : `8099${orderId.replace(/\D/g, '').slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
-
-        setActiveVaPayment({
-          orderId,
-          invoiceNumber,
-          planName: selectedPlanForUpgrade.name,
-          amount: price,
-          vaNumber: fallbackVa,
-          bankName: currentChannel.name,
-          bankImage: (currentChannel as any).image,
-          subscription: recordedPending,
-        });
-        return;
-      }
-    }
-
+    // Tagihan Kroomoney memakai ID transaksi persis = order_id langganan (nominal dari database).
     try {
-      await duitkuService.payWithDuitku(
-        {
-          orderId,
-          grossAmount: price,
-          customerName: store.name,
-          customerPhone: store.phoneWhatsApp,
-          paymentMethod: currentChannel.code,
-          productDetails: `Langganan ${selectedPlanForUpgrade.name} 1 Tahun`,
-        },
-        {
-          onSuccess: async () => {
-            setIsProcessing(false);
-            setIsModalOpen(false);
-            await handleActivatePlan(recordedPending);
-          },
-          onPending: async () => {
-            setIsProcessing(false);
-            setIsModalOpen(false);
-            if (onShowNotification) {
-              onShowNotification(
-                isEn
-                  ? 'Invoice created. Please complete payment.'
-                  : 'Tagihan diterbitkan. Silakan selesaikan pembayaran.'
-              );
-            }
-          },
-          onError: (res) => {
-            const errorMsg = isEn ? 'Duitku payment cancelled or failed.' : (res?.statusMessage || 'Pembayaran Duitku dibatalkan atau gagal.');
-            if (onShowNotification) {
-              onShowNotification(errorMsg);
-            }
-            setIsProcessing(false);
-          },
-          onClose: async () => {
-            setIsProcessing(false);
-            // On popup close, check if the payment was already settled
-            const res = await duitkuService.checkTransactionStatus(orderId);
-            if (res.isPaid) {
-              setIsModalOpen(false);
-              await handleActivatePlan(recordedPending);
-            }
-          },
-        }
+      const payment = await kroomoneyService.createPayment({
+        baseId: orderId,
+        paymentMethod: currentChannel.code,
+        exactId: true,
+        returnUrl: `${window.location.origin}/?billing_return=true&merchantOrderId=${encodeURIComponent(orderId)}`,
+      });
+      navigateToPayment(payment.paymentUrl, tab);
+      setIsProcessing(false);
+      setIsModalOpen(false);
+      onShowNotification?.(
+        isEn
+          ? 'Invoice created. Complete the payment on the Kroomoney page; your plan activates automatically.'
+          : 'Tagihan dibuat. Selesaikan pembayaran di halaman Kroomoney; paket aktif otomatis.'
       );
     } catch (err: any) {
-      console.error('Duitku payment error:', err);
+      if (tab && !tab.closed) tab.close();
+      console.error('Kroomoney payment error:', err);
       setIsProcessing(false);
-      const errorMsg = isEn
-        ? 'Failed to open Duitku payment: ' + (err?.message || 'Connection error.')
-        : 'Gagal membuka pembayaran Duitku: ' + (err?.message || 'Terjadi kesalahan pada koneksi Duitku.');
-      if (onShowNotification) {
-        onShowNotification(errorMsg);
-      }
+      onShowNotification?.(
+        isEn
+          ? 'Failed to open the payment page: ' + (err?.message || 'Connection error.')
+          : 'Gagal membuka halaman pembayaran: ' + (err?.message || 'Terjadi kesalahan koneksi.')
+      );
     }
   };
 
@@ -1221,7 +1105,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 disabled={isVerifying}
                 onClick={() => handleCheckPaymentStatus(pendingSubscription)}
                 className="px-3.5 py-1.5 rounded-lg bg-[#66000E] hover:bg-[#801010] text-white font-bold text-xs transition flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-60"
-                title={isEn ? 'Check latest payment status with Duitku' : 'Cek status pembayaran terbaru dengan Duitku'}
+                title={isEn ? 'Check latest payment status' : 'Cek status pembayaran terbaru'}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isVerifying ? 'animate-spin' : ''}`} />
                 <span>{isVerifying ? (isEn ? 'Checking...' : 'Memeriksa...') : (isEn ? 'Check Payment Status' : 'Cek Status Pembayaran')}</span>
@@ -1615,7 +1499,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 {channelsLoading && (
                   <span className="text-[10px] text-gray-400 flex items-center gap-1">
                     <RefreshCw className="w-2.5 h-2.5 animate-spin" />
-                    <span>{isEn ? 'Loading channels...' : 'Memuat saluran Duitku...'}</span>
+                    <span>{isEn ? 'Loading channels...' : 'Memuat metode pembayaran...'}</span>
                   </span>
                 )}
               </div>
@@ -1693,8 +1577,8 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                   {isProcessing
                     ? (isEn ? 'Processing Transaction...' : 'Memproses Transaksi...')
                     : (isEn
-                        ? `Pay Now via Duitku (${getChannelText((paymentCategory === 'qris' ? qrisChannels : vaChannels).find((c) => c.code === selectedChannelCode)?.name) || 'Duitku'})`
-                        : `Bayar via Duitku (${(paymentCategory === 'qris' ? qrisChannels : vaChannels).find((c) => c.code === selectedChannelCode)?.name || 'Duitku'})`)}
+                        ? `Pay Now via Kroomoney (${getChannelText((paymentCategory === 'qris' ? qrisChannels : vaChannels).find((c) => c.code === selectedChannelCode)?.name) || 'Kroomoney'})`
+                        : `Bayar via Kroomoney (${(paymentCategory === 'qris' ? qrisChannels : vaChannels).find((c) => c.code === selectedChannelCode)?.name || 'Kroomoney'})`)}
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
@@ -1784,7 +1668,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 onClick={async () => {
                   setIsVerifying(true);
                   try {
-                    const checkRes = await duitkuService.checkTransactionStatus(activeQrisPayment.orderId);
+                    const checkRes = await gateway.checkTransactionStatus(activeQrisPayment.orderId);
                     if (checkRes.isPaid) {
                       const subToActivate = activeQrisPayment.subscription;
                       setActiveQrisPayment(null);
@@ -1980,7 +1864,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                 onClick={async () => {
                   setIsVerifying(true);
                   try {
-                    const checkRes = await duitkuService.checkTransactionStatus(activeVaPayment.orderId);
+                    const checkRes = await gateway.checkTransactionStatus(activeVaPayment.orderId);
                     if (checkRes.isPaid) {
                       const subToActivate = activeVaPayment.subscription;
                       setActiveVaPayment(null);
@@ -2094,7 +1978,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({
                       cycle: isEn ? 'Yearly (1 Year)' : 'Tahunan (1 Tahun)',
                       date: new Date().toLocaleDateString(isEn ? 'en-US' : 'id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
                       amount: successSubscription.amount,
-                      status: isEn ? 'Paid (Duitku)' : 'Lunas (Duitku)',
+                      status: isEn ? 'Paid' : 'Lunas',
                     });
                   }
                   setSuccessSubscription(null);

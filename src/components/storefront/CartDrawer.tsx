@@ -31,15 +31,8 @@ import { formatRupiah, generateWhatsAppLink } from '../../utils/formatters';
 import { orderService } from '../../services/orderService';
 import { cartService } from '../../services/cartService';
 import { shippingService, INDONESIAN_CITIES, ShippingRate } from '../../services/shippingService';
-import { duitkuService } from '../../services/duitkuService';
-import { adminService } from '../../services/adminService';
-import {
-  paymentChannelService,
-  PaymentChannel,
-  DEFAULT_MIDTRANS_CHANNELS,
-  getLocalizedChannelDescription,
-  getLocalizedChannelName,
-} from '../../services/paymentChannelService';
+import { openPaymentTab } from '../../services/kroomoneyService';
+import { KroomoneyMethodPicker, KroomoneyPayPanel, useKroomoneyMethods } from '../payment/KroomoneyPayment';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { CourierSelector } from '../shipping/CourierSelector';
 import { useCheckoutVoucher, CheckoutVoucherBox } from './CheckoutVoucherBox';
@@ -78,94 +71,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
   const [isCopiedVa, setIsCopiedVa] = useState(false);
   const [isCopiedOrderNumber, setIsCopiedOrderNumber] = useState(false);
-  // Mengikuti toggle "Payment Gateway" di Pengaturan Sistem super admin:
-  // nonaktif -> pembeli membayar manual (transfer bank / COD), tanpa Duitku.
-  const [isGatewayEnabledOnPlatform, setIsGatewayEnabledOnPlatform] = useState<boolean>(
-    () => adminService.getPlatformSettings().paymentGatewayEnabled ?? true
-  );
-  const isManualMode = !isGatewayEnabledOnPlatform;
-
-  // Pilihan manual mengikuti pengaturan pembayaran toko (transfer/QRIS toko & COD).
-  const payConfig = store.paymentConfig;
-  const manualOptions = (() => {
-    const list: { id: 'transfer_manual' | 'cod'; title: string; desc: string }[] = [];
-    if (!payConfig || payConfig.enableManualTransfer) {
-      list.push({
-        id: 'transfer_manual',
-        title: payConfig?.manualQrisImageUrl
-          ? (isEn ? 'Bank Transfer / Store QRIS' : 'Transfer Bank / QRIS Toko')
-          : (isEn ? 'Manual Bank Transfer' : 'Transfer Bank Manual'),
-        desc: isEn ? "Pay to the store's account/QRIS, then send proof of payment" : 'Bayar ke rekening/QRIS toko lalu kirim bukti bayar',
-      });
-    }
-    const codOption = {
-      id: 'cod' as const,
-      title: isEn ? 'Cash on Delivery (COD)' : 'Bayar di Tempat (COD)',
-      desc: isEn ? 'Pay in cash when your order arrives' : 'Bayar tunai saat pesanan Anda tiba',
-    };
-    if (!payConfig || payConfig.enableCod) {
-      list.push(codOption);
-    }
-    if (list.length === 0) {
-      list.push(codOption);
-    }
-    return list;
-  })();
-
-  // Dynamic Midtrans Channels from merchant configuration
-  const [activeChannels, setActiveChannels] = useState<PaymentChannel[]>(() => {
-    const channels = paymentChannelService.getChannels().filter((c) => c.isEnabled);
-    return channels.length > 0 ? channels : DEFAULT_MIDTRANS_CHANNELS.filter((c) => c.isEnabled);
-  });
-  const [selectedChannelId, setSelectedChannelId] = useState<string>('qris');
+  // Semua pembayaran pembeli lewat Kroomoney; kode metode berasal dari daftar Kroomoney.
+  const [selectedChannelId, setSelectedChannelId] = useState<string>('');
+  const [paymentTab, setPaymentTab] = useState<Window | null>(null);
   // Voucher promo toko: potongan final dihitung ulang place_order dari harga di database.
   const voucher = useCheckoutVoucher(
     store?.id,
     items.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
     cartService.getTotal(items)
   );
-  const [channelCategoryFilter, setChannelCategoryFilter] = useState<
-    'all' | 'qris_ewallet' | 'virtual_account' | 'credit_card' | 'retail_paylater'
-  >('all');
-
-  // Ambil status gateway terbaru dari database setiap drawer dibuka.
-  useEffect(() => {
-    if (!isOpen) return;
-    let cancelled = false;
-    adminService
-      .fetchPlatformSettingsFromDatabase()
-      .then((settings) => {
-        if (!cancelled) setIsGatewayEnabledOnPlatform(settings.paymentGatewayEnabled ?? true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen]);
-
-  // Mode manual hanya punya pilihan transfer_manual / cod.
-  useEffect(() => {
-    if (isManualMode && !manualOptions.some((m) => m.id === selectedChannelId)) {
-      setSelectedChannelId(manualOptions[0].id);
-    }
-  }, [isManualMode, selectedChannelId, manualOptions.map((m) => m.id).join(',')]);
-
-  // Reload enabled channels when drawer opens
-  useEffect(() => {
-    if (isOpen) {
-      const channels = paymentChannelService.getChannels().filter((c) => c.isEnabled);
-      const list = channels.length > 0 ? channels : DEFAULT_MIDTRANS_CHANNELS.filter((c) => c.isEnabled);
-      setActiveChannels(list);
-      if (!list.some((c) => c.id === selectedChannelId)) {
-        setSelectedChannelId(list[0]?.id || 'qris');
-      }
-    }
-  }, [isOpen]);
-
-  const selectedChannel =
-    activeChannels.find((c) => c.id === selectedChannelId) ||
-    activeChannels[0] ||
-    DEFAULT_MIDTRANS_CHANNELS[0];
 
   // Dynamic Shipping Rates calculation based on items weight & destination
   const totalWeightGrams = items.reduce(
@@ -210,8 +124,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     };
   }, [city, cartQuoteKey, store.id]);
 
+  // Metode Kroomoney untuk perkiraan total (nominal tagihan final tetap dari database).
+  const kmAmount =
+    cartService.getTotal(items) -
+    voucher.discount +
+    (selectedBiteshipRate ? selectedBiteshipRate.price : selectedRate ? selectedRate.cost : items.length > 0 ? 15000 : 0);
+  const kmMethods = useKroomoneyMethods({ amount: kmAmount, enabled: isOpen && step === 'checkout' && items.length > 0 });
+  const selectedMethod = kmMethods.methods.find((m) => m.code === selectedChannelId) || null;
+  useEffect(() => {
+    if (kmMethods.methods.length > 0 && !kmMethods.methods.some((m) => m.code === selectedChannelId)) {
+      setSelectedChannelId(kmMethods.methods[0].code);
+    }
+  }, [kmMethods.methods, selectedChannelId]);
+
+  // Pesanan belum lunas yang dipakai ulang saat pembeli mencoba bayar lagi.
+  const pendingGatewayOrderRef = useRef<{ key: string; order: Order } | null>(null);
+
   const isCompletedPaid = completedOrder?.paymentStatus === 'Sudah Dibayar';
-  const isCompletedCod = /cod/i.test(completedOrder?.paymentMethod || '');
 
   if (!isOpen) return null;
 
@@ -226,30 +155,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const discountAmount = voucher.discount;
   const grandTotal = subtotal - discountAmount + shippingCost;
 
-  // Virtual Account number generator based on channel and customer phone
-  const getVaNumber = (channelId: string): string => {
-    const rawDigits = (phone.replace(/\D/g, '') || '8123456789').slice(-8);
-    switch (channelId) {
-      case 'bca_va':
-        return `8099 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      case 'mandiri_bill':
-        return `8976 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      case 'bni_va':
-        return `8277 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      case 'bri_va':
-        return `1029 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      case 'permata_va':
-        return `8522 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      case 'cimb_va':
-        return `1188 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-      default:
-        return `8000 ${rawDigits.slice(0, 4)} ${rawDigits.slice(4)}`;
-    }
-  };
-
-  // Pesanan gateway belum lunas yang dipakai ulang saat pembeli mencoba bayar lagi.
-  const pendingGatewayOrderRef = useRef<{ key: string; order: Order } | null>(null);
-
   /** Buat pesanan di database (harga & total dihitung server, status selalu belum dibayar). */
   const createOrderRecord = async (verifiedMethod?: string): Promise<Order> => {
     const orderItems = items.map((item) => ({
@@ -262,7 +167,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       variantName: item.variantName,
     }));
 
-    const finalMethod = verifiedMethod || selectedChannel.name || 'QRIS Real-Time';
+    const finalMethod = verifiedMethod || 'Kroomoney';
 
     return orderService.createOrder({
       storeId: store.id,
@@ -317,15 +222,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   };
 
-  // Trigger Duitku payment
-  const handleLaunchDuitkuPayment = async () => {
+  const handleProceedToPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !phone.trim() || !address.trim()) {
+      alert(isEn ? 'Please complete your name, WhatsApp number, and shipping address.' : 'Mohon lengkapi formulir nama, nomor WhatsApp, dan alamat pengiriman.');
+      return;
+    }
+    if (kmMethods.methodRequired && !selectedMethod) {
+      alert(isEn ? 'Please choose a payment method.' : 'Silakan pilih metode pembayaran.');
+      return;
+    }
+    // Tab pembayaran dibuka sinkron agar tidak diblokir browser; diarahkan setelah tagihan dibuat.
     setIsSubmitting(true);
-
+    const tab = openPaymentTab();
     try {
       const orderKey = JSON.stringify([
         items.map((i) => [i.product.id, i.quantity, i.variantName || '']),
         shippingCost,
-        selectedChannel.id,
+        voucher.code || '',
         name.trim(),
         phone.trim(),
         postalCode,
@@ -333,96 +247,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const order =
         pendingGatewayOrderRef.current?.key === orderKey
           ? pendingGatewayOrderRef.current.order
-          : await createOrderRecord(`Duitku (${selectedChannel.name})`);
+          : await createOrderRecord(`Kroomoney (${selectedMethod?.name || 'Online'})`.slice(0, 120));
       pendingGatewayOrderRef.current = { key: orderKey, order };
-      const orderId = `${order.orderNumber}-${Date.now().toString(36)}`;
-
-      await duitkuService.payWithDuitku(
-        {
-          orderId,
-          grossAmount: order.grandTotal,
-          customerName: name.trim(),
-          customerEmail: 'customer@example.com',
-          customerPhone: phone.trim(),
-          paymentMethod: selectedChannel.id,
-          productDetails: `Pesanan ${items.length} item - ${store.name}`,
-          // Harga dari database; ongkir ikut agar jumlah rincian = total tagihan.
-          items: [
-            ...order.items.map((it) => ({
-              id: it.productId,
-              name: it.productName,
-              price: it.price,
-              quantity: it.quantity,
-            })),
-            ...(order.shippingCost > 0
-              ? [{ id: 'shipping-charge', name: 'Ongkos Kirim', price: order.shippingCost, quantity: 1 }]
-              : []),
-          ],
-        },
-        {
-          onSuccess: async () => {
-            const paid = await orderService.confirmGatewayPayment(order, orderId);
-            showCompletedOrder(paid ? { ...order, paymentStatus: 'Sudah Dibayar', shippingStatus: 'Diproses' } : order);
-            setIsSubmitting(false);
-          },
-          onPending: async () => {
-            showCompletedOrder(order);
-            setIsSubmitting(false);
-          },
-          onError: (err) => {
-            console.error('Duitku payment error:', err);
-            setIsSubmitting(false);
-            alert(isEn ? 'The Duitku payment was cancelled or not completed. Please try again.' : 'Pembayaran Duitku dibatalkan atau belum selesai. Silakan coba kembali.');
-          },
-          onClose: () => {
-            setIsSubmitting(false);
-          },
-        }
-      );
-    } catch (error) {
-      console.warn('Duitku payment pop-up tidak dapat dibuka:', error);
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleProceedToPayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !phone.trim() || !address.trim()) {
-      alert(isEn ? 'Please complete your name, WhatsApp number, and shipping address.' : 'Mohon lengkapi formulir nama, nomor WhatsApp, dan alamat pengiriman.');
-      return;
-    }
-
-    if (isManualMode) {
-      // Gateway platform nonaktif: pesanan diproses manual (Transfer/WA/COD)
-      const selectedName = selectedChannelId === 'cod' ? 'COD (Bayar di Tempat)' : 'Transfer Bank Manual';
-      createOrderRecord(selectedName)
-        .then(showCompletedOrder)
-        .catch((err) => alert((isEn ? 'Failed to create order: ' : 'Gagal membuat pesanan: ') + (err?.message || (isEn ? 'Please try again.' : 'Silakan coba lagi.'))));
-      return;
-    }
-
-    setStep('payment');
-    // Launch Duitku
-    setTimeout(() => {
-      handleLaunchDuitkuPayment();
-    }, 150);
-  };
-
-  const handleManualFinalizeOrder = async () => {
-    setIsSubmitting(true);
-    try {
-      showCompletedOrder(await createOrderRecord(selectedChannel.name));
-    } catch {
-      alert(isEn ? 'An error occurred while processing the order.' : 'Terjadi kesalahan saat memproses pesanan.');
+      setPaymentTab(tab);
+      showCompletedOrder(order);
+    } catch (err: any) {
+      if (tab && !tab.closed) tab.close();
+      alert((isEn ? 'Failed to create order: ' : 'Gagal membuat pesanan: ') + (err?.message || (isEn ? 'Please try again.' : 'Silakan coba lagi.')));
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleCopyVa = () => {
-    navigator.clipboard.writeText(getVaNumber(selectedChannel.id).replace(/\s+/g, ''));
-    setIsCopiedVa(true);
-    setTimeout(() => setIsCopiedVa(false), 2000);
   };
 
   const handleCopyOrderNumber = () => {
@@ -431,12 +265,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setIsCopiedOrderNumber(true);
     setTimeout(() => setIsCopiedOrderNumber(false), 2000);
   };
-
-  // Filter channels based on selected category
-  const filteredChannels = activeChannels.filter((c) => {
-    if (channelCategoryFilter === 'all') return true;
-    return c.category === channelCategoryFilter;
-  });
 
   return (
     <div
@@ -454,7 +282,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <h3 className="font-bold text-sm text-[#241A1A] leading-tight">
                 {step === 'cart' && (isEn ? 'Shopping Cart' : 'Keranjang Belanja')}
                 {step === 'checkout' && (isEn ? 'Shipping & Payment' : 'Pengiriman & Pembayaran')}
-                {step === 'payment' && (isEn ? 'Duitku Payment Session' : 'Sesi Pembayaran Duitku')}
                 {step === 'success' && (isEn ? 'Order Successful' : 'Pesanan Berhasil')}
               </h3>
               <p className="text-[11px] text-[#706866]">
@@ -717,149 +544,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <div>
                     <h4 className="text-xs font-bold text-[#241A1A] uppercase tracking-wider flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-[#66000E]" />
-                      <span>
-                        {isManualMode
-                          ? (isEn ? 'Payment Method (Manual)' : 'Metode Pembayaran (Manual)')
-                          : (isEn ? 'Payment Method (Duitku)' : 'Metode Pembayaran (Duitku)')}
-                      </span>
+                      <span>{isEn ? 'Payment Method (Kroomoney)' : 'Metode Pembayaran (Kroomoney)'}</span>
                     </h4>
                     <p className="text-[10px] text-[#706866]">
-                      {isManualMode
-                        ? (isEn ? 'Payment via Bank Transfer, WA, or COD' : 'Pembayaran via Transfer Bank, WA, atau COD')
-                        : isEn
-                          ? `${activeChannels.length} automatic payment methods active`
-                          : `${activeChannels.length} metode pembayaran otomatis aktif`}
+                      {isEn ? 'Online payment, verified automatically' : 'Pembayaran online, terverifikasi otomatis'}
                     </p>
                   </div>
-                  {isManualMode ? (
-                    <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                      {isEn ? 'Manual Method' : 'Metode Manual'}
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                      <CheckCircle className="w-3 h-3" />
-                      <span>{isEn ? 'Automatic 24/7 Check' : 'Cek Otomatis 24 Jam'}</span>
-                    </span>
-                  )}
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
+                    <CheckCircle className="w-3 h-3" />
+                    <span>{isEn ? 'Automatic 24/7 Check' : 'Cek Otomatis 24 Jam'}</span>
+                  </span>
                 </div>
 
-                {isManualMode ? (
-                  <div className="space-y-2">
-                    <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-900 leading-snug">
-                      {isEn
-                        ? "Online payment is currently inactive. Your order is saved directly to the store's system; then complete the payment manually."
-                        : 'Pembayaran online sedang tidak aktif. Pesanan Anda disimpan langsung ke sistem toko, lalu selesaikan pembayaran secara manual.'}
-                    </div>
-                    {manualOptions.map((m) => (
-                      <div
-                        key={m.id}
-                        onClick={() => setSelectedChannelId(m.id)}
-                        className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
-                          selectedChannelId === m.id
-                            ? 'border-[#66000E] bg-[#F5E8EA]/40 shadow-2xs font-bold'
-                            : 'border-[#E5E0DD] bg-white hover:bg-[#FAF7F7]'
-                        }`}
-                      >
-                        <div>
-                          <div className="text-xs text-[#241A1A] font-bold">{m.title}</div>
-                          <div className="text-[10px] text-[#706866] font-normal">{m.desc}</div>
-                        </div>
-                        <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${selectedChannelId === m.id ? 'border-[#66000E] bg-[#66000E]' : 'border-gray-300'}`}>
-                          {selectedChannelId === m.id && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <>
-                    {/* Category Filter Tabs */}
-                    <div className="flex items-center gap-1 overflow-x-auto pb-1 custom-scrollbar">
-                      {[
-                        { id: 'all', label: isEn ? 'All' : 'Semua' },
-                        { id: 'qris_ewallet', label: 'QRIS & E-Wallet' },
-                        { id: 'virtual_account', label: isEn ? 'Bank Transfer (VA)' : 'Transfer Bank (VA)' },
-                        { id: 'credit_card', label: isEn ? 'Credit Card' : 'Kartu Kredit' },
-                        { id: 'retail_paylater', label: isEn ? 'Retail / PayLater' : 'Gerai / PayLater' },
-                      ].map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setChannelCategoryFilter(tab.id as any)}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold whitespace-nowrap transition cursor-pointer ${
-                            channelCategoryFilter === tab.id
-                              ? 'bg-[#66000E] text-white shadow-2xs'
-                              : 'bg-[#FAF7F7] text-[#706866] hover:bg-[#EAE4E2] hover:text-[#241A1A]'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Channels List */}
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5 custom-scrollbar">
-                      {filteredChannels.length === 0 ? (
-                        <p className="text-xs text-gray-400 py-3 text-center">
-                          {isEn ? 'No methods in this category.' : 'Tidak ada metode dalam kategori ini.'}
-                        </p>
-                      ) : (
-                        filteredChannels.map((channel) => {
-                          const isSelected = selectedChannelId === channel.id;
-                          return (
-                            <div
-                              key={channel.id}
-                              onClick={() => setSelectedChannelId(channel.id)}
-                              className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between ${
-                                isSelected
-                                  ? 'border-[#66000E] bg-[#F5E8EA]/40 shadow-2xs'
-                                  : 'border-[#E5E0DD] bg-white hover:bg-[#FAF7F7]'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className="px-2 py-1 rounded-md text-[10px] font-black text-white shrink-0 tracking-wider"
-                                  style={{ backgroundColor: channel.color }}
-                                >
-                                  {channel.iconCode}
-                                </span>
-
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-bold text-xs text-[#241A1A] truncate">
-                                      {getLocalizedChannelName(channel.id, channel.name, language)}
-                                    </span>
-                                    {channel.badge && (
-                                      <span className="text-[9px] font-bold bg-[#FAF7F7] text-[#66000E] px-1.5 py-0.2 rounded border border-[#E6DDDA]">
-                                        {channel.badge}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="text-[10px] text-[#706866] truncate block">
-                                    {getLocalizedChannelDescription(channel.id, channel.description, language)}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                <div
-                                  className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                                    isSelected
-                                      ? 'border-[#66000E] bg-[#66000E]'
-                                      : 'border-gray-300'
-                                  }`}
-                                >
-                                  {isSelected && (
-                                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </>
-                )}
+                <KroomoneyMethodPicker
+                  methods={kmMethods.methods}
+                  methodRequired={kmMethods.methodRequired}
+                  sandbox={kmMethods.sandbox}
+                  loading={kmMethods.loading}
+                  error={kmMethods.error}
+                  selected={selectedChannelId}
+                  onSelect={setSelectedChannelId}
+                  onRetry={kmMethods.reload}
+                />
               </div>
               {/* Voucher Promo */}
               {store?.id && (
@@ -900,7 +606,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || (kmMethods.methodRequired && !selectedMethod)}
                   className="flex-1 py-3 rounded-xl bg-[#66000E] hover:bg-[#801010] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <span>{isEn ? 'Pay Now' : 'Bayar Sekarang'} ({formatRupiah(grandTotal)})</span>
@@ -909,181 +615,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
             </div>
           </form>
-        )}
-
-        {/* STEP 3: PAYMENT GATEWAY INTERACTION & IN-DRAWER DETAILS */}
-        {step === 'payment' && (
-          <div className="flex-1 flex flex-col justify-between overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
-              {/* Order Summary Pill */}
-              <div className="bg-[#FAF7F7] rounded-2xl p-3.5 border border-[#E5E0DD] space-y-1.5 text-[#706866]">
-                <div className="flex items-center justify-between">
-                  <span>{isEn ? 'Recipient:' : 'Penerima:'}</span>
-                  <span className="font-bold text-[#241A1A]">
-                    {name} ({phone})
-                  </span>
-                </div>
-                {discountAmount > 0 && (
-                  <div className="flex items-center justify-between text-emerald-700">
-                    <span>Voucher {voucher.code || ''}:</span>
-                    <span className="font-semibold">- {formatRupiah(discountAmount)}</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between">
-                  <span>{isEn ? 'Courier & Destination:' : 'Kurir & Tujuan:'}</span>
-                  <span className="font-medium text-[#241A1A]">
-                    {courier} • {city}
-                  </span>
-                </div>
-                <div className="pt-2 border-t border-[#E5E0DD] flex items-center justify-between">
-                  <span className="font-bold text-[#241A1A]">{isEn ? 'Total Bill:' : 'Total Tagihan:'}</span>
-                  <span className="text-base font-black text-[#66000E]">
-                    {formatRupiah(grandTotal)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Duitku Payment Container */}
-              <div className="bg-white rounded-2xl p-4 border border-[#E5E0DD] shadow-2xs text-center space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-[#FAF7F7] text-[11px] text-[#706866]">
-                  <span className="flex items-center gap-1.5 font-bold text-[#241A1A]">
-                    <ShieldCheck className="w-4 h-4 text-[#66000E]" />
-                    <span>Duitku Payment Gateway</span>
-                  </span>
-                  <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-full border border-emerald-100">
-                    {isEn ? 'Auto-Checked' : 'Otomatis Dicek'}
-                  </span>
-                </div>
-
-                {/* Selected Method Display */}
-                <div className="flex items-center justify-between bg-[#FAF7F7] p-2.5 rounded-xl border border-[#E5E0DD]">
-                  <div className="flex items-center gap-2 text-left">
-                    <span
-                      className="px-2 py-1 rounded text-[10px] font-black text-white shrink-0"
-                      style={{ backgroundColor: selectedChannel.color }}
-                    >
-                      {selectedChannel.iconCode}
-                    </span>
-                    <div>
-                      <div className="font-bold text-xs text-[#241A1A]">{selectedChannel.name}</div>
-                      <div className="text-[10px] text-[#706866]">{selectedChannel.categoryLabel}</div>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold text-[#66000E] bg-[#F5E8EA] px-2 py-0.5 rounded-full border border-[#E6DDDA]">
-                      {selectedChannel.badge}
-                    </span>
-                  </div>
-                </div>
-
-                {/* QRIS / E-Wallet View */}
-                {selectedChannel.category === 'qris_ewallet' ? (
-                  <>
-                    <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium border border-emerald-100">
-                      <Clock className="w-3 h-3" />
-                      <span>{isEn ? 'Complete within 14:59' : 'Selesaikan dalam 14:59'}</span>
-                    </div>
-
-                    <p className="text-xs text-[#706866]">
-                      {isEn ? 'Open the' : 'Buka aplikasi'} <strong>BCA/Mandiri/BRI/BNI Mobile</strong>{isEn ? ' app, or' : ', atau'} <strong>GoPay, OVO, ShopeePay, DANA</strong>{isEn ? ', then scan the QR code below:' : ', lalu scan kode QR di bawah:'}
-                    </p>
-
-                    <div className="w-44 h-44 mx-auto bg-white p-2.5 rounded-2xl border-2 border-[#E5E0DD] shadow-xs flex items-center justify-center">
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=170x170&data=${encodeURIComponent(
-                          `DUITKU_QRIS_${selectedChannel.id}_${Date.now()}_${grandTotal}`
-                        )}&color=66000E`}
-                        alt="QRIS Duitku"
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                    <p className="text-[10px] text-[#A8A09E]">
-                      NMID: ID10200392019 • PT DUITKU TRANS INDONESIA ({isEn ? 'Store' : 'Toko'}: {store.name})
-                    </p>
-                  </>
-                ) : selectedChannel.category === 'virtual_account' ? (
-                  /* Virtual Account View */
-                  <div className="p-3.5 bg-[#FAF7F7] rounded-2xl border border-[#E5E0DD] text-left space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-[#706866]">
-                      <span>{isEn ? 'Virtual Account Number' : 'Nomor Virtual Account'} ({selectedChannel.name}):</span>
-                      <span className="text-[10px] font-bold text-[#66000E] bg-[#F5E8EA] px-2 py-0.2 rounded-full border border-[#E6DDDA]">
-                        {isEn ? 'Instant 24/7 Verification' : 'Verifikasi Instan 24 Jam'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#E5E0DD]">
-                      <span className="text-sm font-mono font-black text-[#241A1A] tracking-wider">
-                        {getVaNumber(selectedChannel.id)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyVa}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#FAF7F7] border border-[#E5E0DD] text-[11px] font-bold text-[#241A1A] hover:bg-[#EAE4E2] transition cursor-pointer flex items-center gap-1"
-                      >
-                        {isCopiedVa ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{isCopiedVa ? (isEn ? 'Copied' : 'Tersalin') : (isEn ? 'Copy VA' : 'Salin VA')}</span>
-                      </button>
-                    </div>
-                    <div className="space-y-1 text-[11px] text-[#706866] pt-1">
-                      <p className="font-semibold text-[#241A1A]">{isEn ? 'How to Pay:' : 'Cara Pembayaran:'}</p>
-                      <ol className="list-decimal list-inside space-y-0.5 pl-1">
-                        <li>{isEn ? 'Open your m-Banking app or bank ATM' : 'Buka aplikasi m-Banking atau ATM bank Anda'}</li>
-                        <li>{isEn ? 'Select the menu' : 'Pilih menu'} <strong>{isEn ? 'Transfer / Pay > Virtual Account' : 'Transfer / Bayar > Virtual Account'}</strong></li>
-                        <li>{isEn ? 'Enter the VA number above & the exact amount' : 'Masukkan nomor VA di atas & nominal tepat'} <strong>{formatRupiah(grandTotal)}</strong></li>
-                        <li>{isEn ? 'Confirm the payment until a success receipt appears' : 'Konfirmasi pembayaran hingga muncul resi berhasil'}</li>
-                      </ol>
-                    </div>
-                  </div>
-                ) : (
-                  /* Other Channels View (Credit Card, Retail) */
-                  <div className="p-3.5 bg-[#FAF7F7] rounded-2xl border border-[#E5E0DD] text-left space-y-2">
-                    <div className="font-bold text-xs text-[#241A1A]">
-                      {isEn ? 'Payment Instructions' : 'Petunjuk Pembayaran'} {selectedChannel.name}
-                    </div>
-                    <p className="text-[11px] text-[#706866] leading-relaxed">
-                      {isEn
-                        ? 'Continue the payment in the official Duitku POP popup window. The system will verify the transaction in real time and update your order status.'
-                        : 'Lanjutkan pembayaran pada jendela popup resmi Duitku POP. Sistem akan memverifikasi transaksi secara real-time dan memperbarui status pesanan Anda.'}
-                    </p>
-                  </div>
-                )}
-
-                {/* Actions */}
-                <div className="pt-2 space-y-2">
-                  <button
-                    type="button"
-                    onClick={handleLaunchDuitkuPayment}
-                    disabled={isSubmitting}
-                    className="w-full py-2.5 rounded-xl bg-[#002A45] hover:bg-[#001D30] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{isEn ? 'Open Duitku POP Window' : 'Buka Jendela Duitku POP'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={handleManualFinalizeOrder}
-                    className="w-full py-2.5 rounded-xl bg-[#66000E] hover:bg-[#801010] text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <CheckCircle className="w-3.5 h-3.5" />
-                    <span>
-                      {isSubmitting
-                        ? (isEn ? 'Processing Order...' : 'Memproses Pesanan...')
-                        : (isEn ? 'Confirm Full Payment (Done)' : 'Konfirmasi Bayar Lunas (Selesai)')}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStep('checkout')}
-                    className="text-xs text-[#706866] hover:text-[#241A1A] transition cursor-pointer pt-1"
-                  >
-                    {isEn ? '← Change Address or Payment Method' : '← Ubah Alamat atau Metode Pembayaran'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
         )}
 
         {/* STEP 4: ORDER SUCCESS */}
@@ -1098,16 +629,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 {isCompletedPaid ? (
                   <div className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold mb-1">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Automatically Paid via Duitku' : 'Lunas Otomatis via Duitku'}</span>
+                    <span>{isEn ? 'Automatically Paid via Kroomoney' : 'Lunas Otomatis via Kroomoney'}</span>
                   </div>
                 ) : (
                   <div className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold mb-1">
                     <Clock className="w-3.5 h-3.5" />
-                    <span>
-                      {isCompletedCod
-                        ? (isEn ? 'Pay When Goods Arrive' : 'Bayar Saat Barang Tiba')
-                        : (isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran')}
-                    </span>
+                    <span>{isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran'}</span>
                   </div>
                 )}
                 <h4 className="font-extrabold text-lg text-[#241A1A]">{isEn ? 'Order Created Successfully!' : 'Pesanan Berhasil Dibuat!'}</h4>
@@ -1118,16 +645,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     ) : (
                       <>Terima kasih, pembayaran telah diterima dan pesanan telah diteruskan ke toko <strong>{store.name}</strong>.</>
                     )
-                  ) : isCompletedCod ? (
-                    isEn ? (
-                      <>Your order has been forwarded to <strong>{store.name}</strong>. Prepare the exact amount when the order arrives.</>
-                    ) : (
-                      <>Pesanan telah diteruskan ke toko <strong>{store.name}</strong>. Siapkan uang pas saat pesanan tiba.</>
-                    )
                   ) : isEn ? (
-                    <>Your order has been forwarded to <strong>{store.name}</strong>. Complete the payment, then send proof of payment to the seller.</>
+                    <>Your order has been forwarded to <strong>{store.name}</strong>. Complete the online payment on the Kroomoney page.</>
                   ) : (
-                    <>Pesanan telah diteruskan ke toko <strong>{store.name}</strong>. Selesaikan pembayaran lalu kirim bukti bayar ke penjual.</>
+                    <>Pesanan telah diteruskan ke toko <strong>{store.name}</strong>. Selesaikan pembayaran online di halaman Kroomoney.</>
                   )}
                 </p>
               </div>
@@ -1169,55 +690,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Instruksi bayar manual: rekening / QRIS toko + kirim bukti via WhatsApp */}
-              {!isCompletedPaid && !isCompletedCod && (
-                <div className="p-4 rounded-2xl bg-white border border-[#E5E0DD] text-left space-y-3 text-xs">
-                  <p className="font-bold text-[#241A1A] flex items-center gap-1.5">
-                    <Building2 className="w-4 h-4 text-[#66000E]" /> {isEn ? 'How to Pay' : 'Cara Pembayaran'}
-                  </p>
-                  {payConfig?.manualBankAccountNumber ? (
-                    <div className="p-2.5 rounded-xl bg-[#FAF7F7] border border-[#E5E0DD] space-y-0.5">
-                      <div className="text-[10px] text-[#706866]">{payConfig.manualBankName || (isEn ? 'Store Account' : 'Rekening Toko')}</div>
-                      <div className="font-mono font-black text-sm text-[#241A1A] break-all">{payConfig.manualBankAccountNumber}</div>
-                      <div className="text-[11px] text-[#241A1A]">{isEn ? 'Account holder:' : 'a.n.'} {payConfig.manualBankAccountHolder || store.name}</div>
-                    </div>
-                  ) : null}
-                  {payConfig?.manualQrisImageUrl ? (
-                    <a
-                      href={payConfig.manualQrisImageUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block w-fit mx-auto p-2 bg-white rounded-xl border border-[#E5E0DD]"
-                      title={isEn ? 'Open full-size QRIS' : 'Buka QRIS ukuran penuh'}
-                    >
-                      <img src={payConfig.manualQrisImageUrl} alt={isEn ? 'Store QRIS' : 'QRIS toko'} className="w-44 h-44 object-contain" />
-                    </a>
-                  ) : null}
-                  {!payConfig?.manualBankAccountNumber && !payConfig?.manualQrisImageUrl && (
-                    <p className="text-[11px] text-[#706866]">{isEn ? 'Contact the seller via WhatsApp to get the payment account number.' : 'Hubungi penjual lewat WhatsApp untuk mendapatkan nomor rekening pembayaran.'}</p>
-                  )}
-                  {payConfig?.manualInstructions && (
-                    <p className="text-[11px] text-[#706866] whitespace-pre-line">{payConfig.manualInstructions}</p>
-                  )}
-                  <p className="text-[11px] text-[#241A1A]">
-                    {isEn ? 'Pay exactly' : 'Bayar tepat'} <strong>{formatRupiah(completedOrder.grandTotal)}</strong>{isEn ? ', then send proof of payment to the seller.' : ', lalu kirim bukti bayar ke penjual.'}
-                  </p>
-                  {store.phoneWhatsApp && (
-                    <a
-                      href={generateWhatsAppLink(
-                        store.phoneWhatsApp,
-                        `Halo ${store.name}, saya sudah membayar pesanan ${completedOrder.orderNumber} sebesar ${formatRupiah(completedOrder.grandTotal)}. Berikut bukti pembayarannya.`
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Send Proof of Payment via WhatsApp' : 'Kirim Bukti Bayar via WhatsApp'}</span>
-                    </a>
-                  )}
-                </div>
-              )}
+              {/* Pembayaran online Kroomoney */}
+              <KroomoneyPayPanel
+                baseId={completedOrder.orderNumber}
+                amount={completedOrder.grandTotal}
+                paymentMethod={selectedMethod?.code || undefined}
+                methodName={selectedMethod?.name}
+                autoStart={!isCompletedPaid}
+                preopenedTab={paymentTab}
+                alreadyPaid={isCompletedPaid}
+                onPaid={() => {
+                  setCompletedOrder((current) =>
+                    current ? { ...current, paymentStatus: 'Sudah Dibayar', shippingStatus: 'Diproses' } : current
+                  );
+                  try {
+                    confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
+                  } catch {}
+                }}
+              />
 
               <div className="space-y-2 pt-1">
                 <button

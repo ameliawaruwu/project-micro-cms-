@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { duitkuService } from './duitkuService';
+import { kroomoneyService, navigateToPayment, openPaymentTab } from './kroomoneyService';
 
 
 export interface SnapTransactionParams {
@@ -411,70 +412,50 @@ class MidtransService {
   ): Promise<void> {
     const isSandbox = this.getEnvironment() === 'sandbox';
 
-    // Duitku Migration: Delegasikan eksekusi pembayaran ke Duitku Payment Gateway
+    // Semua pembayaran platform lewat Kroomoney. Tab dibuka sinkron (sebelum await pertama) agar
+    // tidak diblokir browser; status lunas dicek server berkala sampai terkonfirmasi.
+    const tab = openPaymentTab();
     try {
-      let duitkuMethod = 'SP'; // Default ShopeePay QRIS
-      if (Array.isArray(params.enabledPayments) && params.enabledPayments.length > 0) {
-        const first = params.enabledPayments[0].toLowerCase();
-        if (first.includes('qris') || first.includes('gopay') || first.includes('shopee')) {
-          duitkuMethod = 'SP';
-        } else if (first.includes('bca')) {
-          duitkuMethod = 'BC';
-        } else if (first.includes('bri')) {
-          duitkuMethod = 'BR';
-        } else if (first.includes('mandiri') || first.includes('echannel')) {
-          duitkuMethod = 'M2';
-        } else if (first.includes('bni')) {
-          duitkuMethod = 'I1';
-        } else if (first.includes('permata')) {
-          duitkuMethod = 'BT';
-        } else {
-          duitkuMethod = 'BC';
+      const payment = await kroomoneyService.createPayment({ baseId: params.orderId, exactId: true });
+      navigateToPayment(payment.paymentUrl, tab);
+      callbacks.onPending?.({
+        status_code: '201',
+        status_message: 'PENDING',
+        order_id: params.orderId,
+        transaction_id: payment.reference || undefined,
+        transaction_status: 'pending',
+      });
+      const startedAt = Date.now();
+      const poll = window.setInterval(async () => {
+        if (document.visibilityState === 'hidden') return;
+        if (Date.now() - startedAt > 45 * 60 * 1000) {
+          window.clearInterval(poll);
+          return;
         }
-      }
-
-      await duitkuService.payWithDuitku(
-        {
-          orderId: params.orderId,
-          grossAmount: params.grossAmount,
-          customerName: params.customerName,
-          customerPhone: params.customerPhone,
-          customerEmail: params.customerEmail,
-          paymentMethod: duitkuMethod,
-          items: params.items,
-        },
-        {
-          onSuccess: (res) =>
+        try {
+          const res = await kroomoneyService.checkStatus(params.orderId);
+          if (res.paid) {
+            window.clearInterval(poll);
             callbacks.onSuccess({
-              status_code: res.resultCode,
-              status_message: res.statusMessage || 'SUCCESS',
-              order_id: res.merchantOrderId,
-              transaction_id: res.reference,
-              transaction_status: res.resultCode === '00' ? 'settlement' : 'pending',
-            }),
-          onPending: (res) =>
-            callbacks.onPending?.({
-              status_code: res.resultCode,
-              status_message: res.statusMessage || 'PENDING',
-              order_id: res.merchantOrderId,
-              transaction_id: res.reference,
-              transaction_status: 'pending',
-            }),
-          onError: (res) =>
-            callbacks.onError?.({
-              status_code: res.resultCode,
-              status_message: res.statusMessage || 'ERROR',
-              order_id: res.merchantOrderId,
-              transaction_id: res.reference,
-              transaction_status: 'failed',
-            }),
-          onClose: callbacks.onClose,
-        }
-      );
-      return;
-    } catch (duitkuErr) {
-      console.warn('Duitku gateway notice, executing fallback pipeline:', duitkuErr);
+              status_code: '200',
+              status_message: 'SUCCESS',
+              order_id: params.orderId,
+              transaction_id: payment.reference || undefined,
+              transaction_status: 'settlement',
+            });
+          }
+        } catch {}
+      }, 7000);
+    } catch (err: any) {
+      if (tab && !tab.closed) tab.close();
+      callbacks.onError?.({
+        status_code: '400',
+        status_message: err?.message || 'Gagal membuat tagihan pembayaran.',
+        order_id: params.orderId,
+        transaction_status: 'failed',
+      });
     }
+    return;
 
     try {
       // 1. Ambil Snap Token asli dari Midtrans API melalui backend

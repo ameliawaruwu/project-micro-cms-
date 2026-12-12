@@ -618,6 +618,14 @@ export interface WithdrawalRequest {
   status: 'pending' | 'approved' | 'rejected';
   requestedAt: string;
   processedAt?: string;
+  /** Biaya transfer yang dipotong (platform_settings.payout_bank_fee saat pengajuan). */
+  feeAmount?: number;
+  /** Nominal yang ditransfer ke rekening merchant (amount - feeAmount). */
+  netAmount?: number;
+  /** URL bukti transfer yang diunggah super admin saat menyetujui. */
+  proofUrl?: string;
+  /** Catatan admin (wajib saat menolak). */
+  adminNote?: string;
 }
 
 export interface WalletTransaction {

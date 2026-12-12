@@ -334,8 +334,8 @@ export const DomainPage: React.FC<DomainPageProps> = ({
             setAlert({
               type: 'info',
               message: isEn
-                ? 'Domain payment is currently being verified by the system.'
-                : 'Pembayaran invoice domain sedang diverifikasi oleh sistem.',
+                ? 'Complete the payment on the Kroomoney page that just opened. The domain activates automatically once the payment is received.'
+                : 'Selesaikan pembayaran di halaman Kroomoney yang baru terbuka. Domain aktif otomatis setelah pembayaran diterima.',
             });
           },
           onError: () => {

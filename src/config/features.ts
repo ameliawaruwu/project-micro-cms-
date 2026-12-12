@@ -1,8 +1,8 @@
 /**
  * Saklar fitur yang sengaja dimatikan sementara.
  *
- * WALLET_ENABLED: Dompet toko & penarikan saldo. Dimatikan sampai payment gateway aktif,
- * karena saldo hanya bertambah dari pembayaran gateway. Saat dinyalakan kembali, izin RPC
- * public.request_withdrawal juga perlu dikembalikan (lihat migrasi 20261111_disable_wallet_withdrawal.sql).
+ * WALLET_ENABLED: Dompet toko & pencairan saldo. Aktif sejak pembayaran pembeli lewat Kroomoney
+ * (saldo bertambah otomatis saat pesanan lunas). Butuh migrasi 20261212_withdrawal_payout_proof.sql
+ * (mengembalikan izin request_withdrawal & menambah bukti transfer).
  */
-export const WALLET_ENABLED = false;
+export const WALLET_ENABLED = true;

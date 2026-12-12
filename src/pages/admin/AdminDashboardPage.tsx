@@ -367,29 +367,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     await loadData();
   };
 
-  const handleApproveWithdrawal = async (id: string, storeName?: string) => {
+  const handleApproveWithdrawal = async (id: string, storeName: string, proofUrl: string, note?: string) => {
     try {
-      await adminService.approveWithdrawal(id);
+      await adminService.approveWithdrawal(id, proofUrl, note);
       showToast(
         isEn
-          ? (storeName ? `Payout for ${storeName} approved & moved to Paid` : 'Payout approved & moved to Paid')
-          : (storeName ? `Pencairan dana ${storeName} berhasil disetujui & dipindahkan ke Paid` : 'Pencairan dana berhasil disetujui & dipindahkan ke Paid')
+          ? `Payout for ${storeName} marked as transferred`
+          : `Pencairan dana ${storeName} ditandai sudah ditransfer`
       );
+      await loadData();
+      return true;
     } catch (err: any) {
       showToast(err?.message || (isEn ? 'Failed to approve payout.' : 'Gagal menyetujui pencairan dana.'));
+      return false;
     }
-    await loadData();
   };
 
-  const handleRejectWithdrawal = async (id: string, storeName?: string) => {
-    if (window.confirm(isEn ? `Reject the payout request ${storeName || ''}? The balance will be returned to the store wallet.` : `Tolak pengajuan penarikan dana ${storeName || ''}? Saldo akan dikembalikan ke dompet toko.`)) {
-      try {
-        await adminService.rejectWithdrawal(id);
-        showToast(isEn ? 'Payout rejected & store balance returned' : 'Pencairan dana ditolak & saldo toko dikembalikan');
-      } catch (err: any) {
-        showToast(err?.message || (isEn ? 'Failed to reject payout.' : 'Gagal menolak pencairan dana.'));
-      }
+  const handleRejectWithdrawal = async (id: string, storeName: string, note: string) => {
+    try {
+      await adminService.rejectWithdrawal(id, note);
+      showToast(isEn ? `Payout for ${storeName} rejected & balance returned` : `Pencairan dana ${storeName} ditolak & saldo toko dikembalikan`);
       await loadData();
+      return true;
+    } catch (err: any) {
+      showToast(err?.message || (isEn ? 'Failed to reject payout.' : 'Gagal menolak pencairan dana.'));
+      return false;
     }
   };
 

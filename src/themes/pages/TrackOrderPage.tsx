@@ -24,6 +24,7 @@ import { getPaymentDeadline, PAYMENT_WINDOW_HOURS } from '../../utils/orderPayme
 import { isManualTransferMethod } from '../../utils/manualPayment';
 import { ManualPaymentDetails } from './ManualPaymentDetails';
 import { PaymentProofUpload } from './PaymentProofUpload';
+import { KroomoneyPayPanel } from '../../components/payment/KroomoneyPayment';
 import type { Order, StorePaymentConfig } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 
@@ -357,6 +358,17 @@ export const TrackOrderPage: React.FC<TrackOrderPageProps> = ({
 
   /** Instruksi bayar & unggah bukti transfer untuk pesanan QRIS/transfer yang belum lunas. */
   const renderPaymentAction = (order: TrackedOrder) => {
+    // Pesanan Kroomoney yang belum lunas: pembeli bisa membuka ulang halaman bayar dari sini.
+    if (!order.isPaid && order.orderStatus !== 'cancelled' && /^kroomoney/i.test(order.paymentMethod || '')) {
+      return (
+        <KroomoneyPayPanel
+          baseId={order.orderNumber}
+          amount={order.totalAmount}
+          allowMethodChoice
+          onPaid={() => setTracked((current) => (current && current.orderNumber === order.orderNumber ? { ...current, isPaid: true } : current))}
+        />
+      );
+    }
     if (order.isPaid || !isManualTransferMethod(order.paymentMethod)) return null;
 
     if (order.paymentConfirmedAt) {

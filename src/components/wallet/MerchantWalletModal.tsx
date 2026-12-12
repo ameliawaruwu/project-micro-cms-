@@ -1,5 +1,5 @@
 import SearchableSelect from '../common/SearchableSelect';
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   X,
   Wallet,
@@ -9,11 +9,12 @@ import {
   CheckCircle2,
   AlertCircle,
   Building2,
-  ChevronRight,
   ChevronDown,
   ShieldCheck,
-  CreditCard,
-  RefreshCw,
+  FileImage,
+  Loader2,
+  XCircle,
+  ListChecks,
 } from 'lucide-react';
 import { Store as StoreType, WalletTransaction, WithdrawalRequest } from '../../types';
 import { walletService } from '../../services/walletService';
@@ -43,6 +44,45 @@ const POPULAR_BANKS = [
   { id: 'Bank Lainnya', name: 'Bank Lainnya' },
 ];
 
+type Tab = 'withdraw' | 'payouts' | 'history';
+
+const formatDate = (iso: string | undefined, isEn: boolean) =>
+  iso
+    ? new Date(iso).toLocaleDateString(isEn ? 'en-US' : 'id-ID', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '-';
+
+/** Pesan error dua bahasa berdasarkan kode dari RPC request_withdrawal. */
+const withdrawErrorText = (code: string | undefined, fallback: string, isEn: boolean, minAmount: number) => {
+  switch (code) {
+    case 'SESSION':
+      return isEn ? 'Your session has ended. Please sign in again.' : 'Sesi berakhir. Silakan masuk ulang.';
+    case 'FORBIDDEN':
+      return isEn ? 'This store does not belong to your account.' : 'Toko ini bukan milik akun Anda.';
+    case 'ACCOUNT_REQUIRED':
+      return isEn ? 'Please complete the bank account details.' : 'Data rekening wajib diisi lengkap.';
+    case 'ACCOUNT_INVALID':
+      return isEn ? 'Invalid account details (account number must be 5-30 digits).' : 'Format rekening tidak valid (nomor rekening 5-30 digit angka).';
+    case 'BELOW_MIN':
+      return isEn ? `The minimum withdrawal is ${formatRupiah(minAmount)}.` : `Minimal penarikan dana adalah ${formatRupiah(minAmount)}.`;
+    case 'BELOW_FEE':
+      return isEn ? 'The amount must be greater than the transfer fee.' : 'Nominal penarikan harus lebih besar dari biaya transfer.';
+    case 'PENDING_EXISTS':
+      return isEn ? 'You still have a payout request being processed.' : 'Masih ada pengajuan pencairan yang sedang diproses.';
+    case 'INSUFFICIENT':
+      return isEn ? 'Your active balance is not enough for this amount.' : 'Saldo aktif tidak mencukupi untuk nominal penarikan ini.';
+    case 'NETWORK':
+      return isEn ? 'Cannot reach the server. Please try again shortly.' : 'Tidak dapat terhubung ke server. Coba lagi beberapa saat.';
+    default:
+      return fallback || (isEn ? 'The payout request failed.' : 'Penarikan dana gagal diajukan.');
+  }
+};
+
 export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
   isOpen,
   onClose,
@@ -50,48 +90,78 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
   onBalanceUpdated,
 }) => {
   const { isEn } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'withdraw' | 'history'>('withdraw');
+  const [activeTab, setActiveTab] = useState<Tab>('withdraw');
   const [bankName, setBankName] = useState('BCA');
-  const [accountNumber, setAccountNumber] = useState('8820 1928 34');
-  const [accountHolder, setAccountHolder] = useState(store.name || 'Pemilik Toko');
-  const [withdrawAmount, setWithdrawAmount] = useState<string>('500000');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [accountHolder, setAccountHolder] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState<string>('');
 
+  const [rules, setRules] = useState({ minAmount: 50000, bankFee: 0 });
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [dataLoading, setDataLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const loadWalletData = () => {
-    setTransactions(walletService.getTransactions(store.id));
-    setWithdrawals(walletService.getWithdrawalRequests(store.id));
-  };
+  const loadWalletData = useCallback(async () => {
+    setDataLoading(true);
+    try {
+      const [tx, wd, payoutRules] = await Promise.all([
+        walletService.fetchTransactions(store.id),
+        walletService.fetchWithdrawals(store.id),
+        walletService.fetchPayoutRules(),
+      ]);
+      setTransactions(tx);
+      setWithdrawals(wd);
+      setRules(payoutRules);
+      // Isi otomatis rekening dari pengajuan terakhir supaya merchant tidak mengetik ulang.
+      const last = wd[0];
+      if (last) {
+        setBankName((prev) => prev === 'BCA' ? last.bankName || prev : prev);
+        setAccountNumber((prev) => prev || last.accountNumber);
+        setAccountHolder((prev) => prev || last.accountHolder);
+      }
+    } finally {
+      setDataLoading(false);
+    }
+  }, [store.id]);
 
   useEffect(() => {
     if (isOpen) {
-      loadWalletData();
       setFeedback(null);
+      void loadWalletData();
     }
-  }, [isOpen, store.id]);
+  }, [isOpen, loadWalletData]);
 
   if (!isOpen) return null;
 
   const availableBalance = store.balance || 0;
+  const pendingWithdrawal = withdrawals.find((w) => w.status === 'pending');
   const pendingWithdrawalsAmount = withdrawals
     .filter((w) => w.status === 'pending')
     .reduce((sum, w) => sum + w.amount, 0);
+  const amountNum = parseInt(withdrawAmount.replace(/\D/g, ''), 10) || 0;
+  const netAmount = Math.max(0, amountNum - rules.bankFee);
+  const canWithdraw = availableBalance >= rules.minAmount && !pendingWithdrawal;
 
   const handleWithdrawSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
-    const amountNum = parseInt(withdrawAmount.replace(/\D/g, ''), 10);
-    if (isNaN(amountNum) || amountNum < 50000) {
-      setFeedback({ type: 'error', message: isEn ? 'The minimum withdrawal is Rp 50.000' : 'Minimal penarikan dana adalah Rp 50.000' });
+    if (amountNum < rules.minAmount) {
+      setFeedback({ type: 'error', message: withdrawErrorText('BELOW_MIN', '', isEn, rules.minAmount) });
       return;
     }
-
+    if (amountNum <= rules.bankFee) {
+      setFeedback({ type: 'error', message: withdrawErrorText('BELOW_FEE', '', isEn, rules.minAmount) });
+      return;
+    }
     if (amountNum > availableBalance) {
-      setFeedback({ type: 'error', message: isEn ? 'Your active balance is not enough for this withdrawal amount.' : 'Saldo aktif tidak mencukupi untuk nominal penarikan ini.' });
+      setFeedback({ type: 'error', message: withdrawErrorText('INSUFFICIENT', '', isEn, rules.minAmount) });
+      return;
+    }
+    if (!/^[0-9]{5,30}$/.test(accountNumber.replace(/[\s-]/g, ''))) {
+      setFeedback({ type: 'error', message: withdrawErrorText('ACCOUNT_INVALID', '', isEn, rules.minAmount) });
       return;
     }
 
@@ -108,12 +178,18 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
       });
 
       if (res.success) {
-        setFeedback({ type: 'success', message: res.message });
-        loadWalletData();
+        setFeedback({
+          type: 'success',
+          message: isEn
+            ? 'Payout request submitted. The admin will transfer it manually and attach the transfer proof.'
+            : 'Pengajuan pencairan terkirim. Admin akan mentransfer secara manual dan melampirkan bukti transfer.',
+        });
+        setWithdrawAmount('');
+        await loadWalletData();
         if (onBalanceUpdated) onBalanceUpdated();
-        setActiveTab('history');
+        setActiveTab('payouts');
       } else {
-        setFeedback({ type: 'error', message: res.message });
+        setFeedback({ type: 'error', message: withdrawErrorText(res.code, res.message, isEn, rules.minAmount) });
       }
     } catch {
       setFeedback({ type: 'error', message: isEn ? 'Something went wrong while requesting the withdrawal.' : 'Terjadi kesalahan saat mengajukan penarikan dana.' });
@@ -122,14 +198,42 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
     }
   };
 
-  const handleQuickAmount = (val: number) => {
-    setWithdrawAmount(val.toString());
+  const statusBadge = (status: WithdrawalRequest['status'] | WalletTransaction['status']) => {
+    const done = status === 'approved' || status === 'completed';
+    return (
+      <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+        done
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
+          : status === 'pending'
+          ? 'bg-amber-50 text-amber-700 border-amber-100'
+          : 'bg-red-50 text-red-700 border-red-100'
+      }`}>
+        {done
+          ? (isEn ? 'Transferred' : 'Sudah Ditransfer')
+          : status === 'pending'
+          ? (isEn ? 'Being Processed' : 'Diproses')
+          : (isEn ? 'Rejected' : 'Ditolak')}
+      </span>
+    );
   };
+
+  const tabButton = (tab: Tab, icon: React.ReactNode, label: string) => (
+    <button
+      type="button"
+      onClick={() => setActiveTab(tab)}
+      className={`pb-2 text-xs font-semibold transition-all cursor-pointer border-b-2 flex items-center gap-1.5 ${
+        activeTab === tab ? 'border-red-600 text-red-600' : 'border-transparent text-gray-500 hover:text-gray-800'
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-gray-900/40 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="bg-white w-full max-w-lg rounded-lg shadow-xl border border-gray-200 overflow-hidden flex flex-col max-h-[90vh] text-left">
-        
+
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -137,13 +241,14 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
               <Wallet className="w-3.5 h-3.5" />
             </div>
             <div>
-              <h2 className="font-bold text-sm text-gray-900">{isEn ? 'Store Wallet & Withdrawals' : 'Dompet Toko & Tarik Saldo'}</h2>
+              <h2 className="font-bold text-sm text-gray-900">{isEn ? 'Store Wallet & Payouts' : 'Dompet Toko & Pencairan Dana'}</h2>
               <p className="text-[11px] text-gray-500">{store.name}</p>
             </div>
           </div>
 
           <button
             onClick={onClose}
+            aria-label={isEn ? 'Close' : 'Tutup'}
             className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -158,7 +263,7 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
               <p className="text-xl sm:text-2xl font-bold tracking-tight text-white">{formatRupiah(availableBalance)}</p>
               <div className="mt-1 flex items-center gap-1 text-[10px] text-emerald-400">
                 <ShieldCheck className="w-3 h-3" />
-                <span>{isEn ? 'Ready to withdraw' : 'Siap dicairkan'}</span>
+                <span>{isEn ? 'From paid Kroomoney orders' : 'Dari pesanan lunas via Kroomoney'}</span>
               </div>
             </div>
 
@@ -167,7 +272,7 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
               <p className="text-base sm:text-lg font-bold text-amber-300">{formatRupiah(pendingWithdrawalsAmount)}</p>
               <div className="mt-1 flex items-center gap-1 text-[10px] text-gray-400">
                 <Clock className="w-3 h-3" />
-                <span>{isEn ? 'Awaiting approval' : 'Menunggu persetujuan'}</span>
+                <span>{isEn ? 'Awaiting admin transfer' : 'Menunggu transfer admin'}</span>
               </div>
             </div>
           </div>
@@ -175,31 +280,9 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
 
         {/* Tab Selection */}
         <div className="flex border-b border-gray-100 px-5 gap-3 pt-2 bg-gray-50/50">
-          <button
-            type="button"
-            onClick={() => setActiveTab('withdraw')}
-            className={`pb-2 text-xs font-semibold transition-all cursor-pointer border-b-2 flex items-center gap-1.5 ${
-              activeTab === 'withdraw'
-                ? 'border-red-600 text-red-600'
-                : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>{isEn ? 'Withdrawal Form' : 'Form Penarikan'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('history')}
-            className={`pb-2 text-xs font-semibold transition-all cursor-pointer border-b-2 flex items-center gap-1.5 ${
-              activeTab === 'history'
-                ? 'border-red-600 text-red-600'
-                : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            <ArrowDownLeft className="w-3.5 h-3.5" />
-            <span>{isEn ? 'History' : 'Riwayat'} ({transactions.length})</span>
-          </button>
+          {tabButton('withdraw', <ArrowUpRight className="w-3.5 h-3.5" />, isEn ? 'Request Payout' : 'Ajukan Pencairan')}
+          {tabButton('payouts', <ListChecks className="w-3.5 h-3.5" />, `${isEn ? 'Payouts' : 'Pencairan'} (${withdrawals.length})`)}
+          {tabButton('history', <ArrowDownLeft className="w-3.5 h-3.5" />, `${isEn ? 'Ledger' : 'Mutasi'} (${transactions.length})`)}
         </div>
 
         {/* Feedback Alert */}
@@ -220,11 +303,24 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-5 overflow-y-auto space-y-3.5">
-          
-          {/* TAB 1: FORM PENARIKAN DANA */}
+          {dataLoading && (
+            <div className="flex items-center gap-2 text-[11px] text-gray-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>{isEn ? 'Loading wallet data...' : 'Memuat data dompet...'}</span>
+            </div>
+          )}
+
+          {/* TAB 1: FORM PENGAJUAN PENCAIRAN */}
           {activeTab === 'withdraw' && (
             <form onSubmit={handleWithdrawSubmit} className="space-y-3.5 text-xs">
-              
+              {pendingWithdrawal && (
+                <div className="p-2.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+                  {isEn
+                    ? `Your payout of ${formatRupiah(pendingWithdrawal.amount)} is still being processed. You can submit a new request after it is completed.`
+                    : `Pencairan ${formatRupiah(pendingWithdrawal.amount)} masih diproses. Pengajuan baru bisa dibuat setelah selesai.`}
+                </div>
+              )}
+
               {/* Bank Selection */}
               <div>
                 <label className="block text-xs font-semibold text-gray-800 mb-1">{isEn ? 'Choose Destination Bank' : 'Pilih Bank Tujuan'}</label>
@@ -255,8 +351,10 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
                   <label className="block text-xs font-medium text-gray-700 mb-1">{isEn ? 'Account Number' : 'Nomor Rekening'}</label>
                   <input
                     type="text"
+                    inputMode="numeric"
                     required
-                    placeholder={isEn ? 'e.g. 8820 1928 34' : 'Contoh: 8820 1928 34'}
+                    maxLength={34}
+                    placeholder={isEn ? 'Digits only' : 'Angka saja'}
                     value={accountNumber}
                     onChange={(e) => setAccountNumber(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-md border border-gray-200 text-xs text-gray-900 focus:outline-none focus:border-red-500 font-mono"
@@ -268,6 +366,7 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
                   <input
                     type="text"
                     required
+                    maxLength={100}
                     placeholder={isEn ? 'As shown on your bank book' : 'Sesuai buku tabungan'}
                     value={accountHolder}
                     onChange={(e) => setAccountHolder(e.target.value)}
@@ -279,55 +378,128 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
               {/* Amount Input */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-medium text-gray-700">{isEn ? 'Withdrawal Amount (Rp)' : 'Nominal Penarikan (Rp)'}</label>
-                  <span className="text-[10px] text-gray-400">Min. Rp 50.000</span>
+                  <label className="text-xs font-medium text-gray-700">{isEn ? 'Payout Amount (Rp)' : 'Nominal Pencairan (Rp)'}</label>
+                  <span className="text-[10px] text-gray-400">Min. {formatRupiah(rules.minAmount)}</span>
                 </div>
-                
+
                 <input
                   type="number"
                   required
-                  min={50000}
+                  min={rules.minAmount}
                   max={availableBalance}
                   value={withdrawAmount}
                   onChange={(e) => setWithdrawAmount(e.target.value)}
-                  placeholder="500000"
+                  placeholder={String(rules.minAmount)}
                   className="w-full px-3 py-2 rounded-md border border-gray-200 text-sm font-bold text-gray-900 focus:outline-none focus:border-red-500"
                 />
 
-                {/* Quick Chips */}
                 <div className="flex flex-wrap gap-1 mt-1.5">
-                  {[100000, 500000, 1000000, availableBalance].map((val, idx) => (
+                  {[100000, 500000, 1000000].filter((v) => v <= availableBalance).map((val) => (
                     <button
-                      key={idx}
+                      key={val}
                       type="button"
-                      onClick={() => handleQuickAmount(val)}
+                      onClick={() => setWithdrawAmount(String(val))}
                       className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 text-[10px] font-medium text-gray-600 transition cursor-pointer"
                     >
-                      {val === availableBalance ? (isEn ? 'Withdraw All' : 'Tarik Semua') : formatRupiah(val)}
+                      {formatRupiah(val)}
                     </button>
                   ))}
+                  {availableBalance > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawAmount(String(availableBalance))}
+                      className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border border-gray-200 text-[10px] font-medium text-gray-600 transition cursor-pointer"
+                    >
+                      {isEn ? 'Withdraw All' : 'Tarik Semua'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Rincian potongan */}
+              <div className="p-2.5 rounded-md bg-gray-50 border border-gray-100 space-y-1 text-[11px]">
+                <div className="flex justify-between text-gray-600">
+                  <span>{isEn ? 'Payout amount' : 'Nominal pencairan'}</span>
+                  <span>{formatRupiah(amountNum)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>{isEn ? 'Bank transfer fee' : 'Biaya transfer bank'}</span>
+                  <span>- {formatRupiah(rules.bankFee)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-gray-900 pt-1 border-t border-gray-200">
+                  <span>{isEn ? 'Received in your account' : 'Diterima di rekening'}</span>
+                  <span>{formatRupiah(netAmount)}</span>
                 </div>
               </div>
 
               {/* Submit Button */}
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   type="submit"
-                  disabled={loading || availableBalance < 50000}
+                  disabled={loading || !canWithdraw}
                   className="w-full py-2.5 rounded-md bg-red-600 hover:bg-red-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>{loading ? (isEn ? 'Submitting...' : 'Mengajukan...') : (isEn ? 'Request Withdrawal' : 'Ajukan Penarikan Dana')}</span>
+                  {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUpRight className="w-3.5 h-3.5" />}
+                  <span>{loading ? (isEn ? 'Submitting...' : 'Mengajukan...') : (isEn ? 'Request Payout' : 'Ajukan Pencairan Dana')}</span>
                 </button>
                 <p className="text-[10px] text-center text-gray-400 mt-1.5">
-                  {isEn ? 'Transferred to your account within 1x24 business hours after admin approval.' : 'Ditransfer ke rekening Anda dalam waktu 1x24 jam kerja setelah persetujuan admin.'}
+                  {isEn
+                    ? 'The admin transfers manually within 1x24 business hours and uploads the transfer proof here.'
+                    : 'Admin mentransfer manual dalam 1x24 jam kerja dan mengunggah bukti transfer di sini.'}
                 </p>
               </div>
-
             </form>
           )}
 
-          {/* TAB 2: RIWAYAT MUTASI DOMPET */}
+          {/* TAB 2: STATUS PENCAIRAN + BUKTI */}
+          {activeTab === 'payouts' && (
+            <div className="space-y-2">
+              {withdrawals.length === 0 ? (
+                <div className="text-center py-6 text-gray-400 text-xs">
+                  {isEn ? 'No payout requests yet.' : 'Belum ada pengajuan pencairan.'}
+                </div>
+              ) : (
+                withdrawals.map((w) => (
+                  <div key={w.id} className="p-3 rounded-md bg-gray-50/70 border border-gray-100 space-y-1.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-gray-900">{formatRupiah(w.amount)}</p>
+                        <p className="text-[10px] text-gray-500">
+                          {w.bankName} • {w.accountNumber} • {w.accountHolder}
+                        </p>
+                      </div>
+                      {statusBadge(w.status)}
+                    </div>
+                    <div className="text-[10px] text-gray-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span>{isEn ? 'Fee' : 'Biaya'}: {formatRupiah(w.feeAmount || 0)}</span>
+                      <span>{isEn ? 'Net' : 'Diterima'}: <strong className="text-gray-800">{formatRupiah(w.netAmount ?? w.amount)}</strong></span>
+                      <span>{isEn ? 'Requested' : 'Diajukan'}: {formatDate(w.requestedAt, isEn)}</span>
+                      {w.processedAt && <span>{isEn ? 'Processed' : 'Diproses'}: {formatDate(w.processedAt, isEn)}</span>}
+                    </div>
+                    {w.adminNote && (
+                      <p className={`text-[11px] rounded px-2 py-1 border ${w.status === 'rejected' ? 'bg-red-50 border-red-100 text-red-800' : 'bg-white border-gray-100 text-gray-700'}`}>
+                        {w.status === 'rejected' ? <XCircle className="w-3 h-3 inline mr-1 -mt-0.5" /> : null}
+                        {isEn ? 'Admin note' : 'Catatan admin'}: {w.adminNote}
+                      </p>
+                    )}
+                    {w.proofUrl && (
+                      <a
+                        href={w.proofUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:underline"
+                      >
+                        <FileImage className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'View transfer proof' : 'Lihat bukti transfer'}</span>
+                      </a>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: MUTASI DOMPET */}
           {activeTab === 'history' && (
             <div className="space-y-2">
               {transactions.length === 0 ? (
@@ -342,54 +514,32 @@ export const MerchantWalletModal: React.FC<MerchantWalletModalProps> = ({
                   >
                     <div className="flex items-center gap-2.5">
                       <div className={`w-7 h-7 rounded flex items-center justify-center shrink-0 ${
-                        tx.type === 'income'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-red-50 text-red-600'
+                        tx.type === 'income' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
                       }`}>
-                        {tx.type === 'income' ? (
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
-                        ) : (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        )}
+                        {tx.type === 'income' ? <ArrowDownLeft className="w-3.5 h-3.5" /> : <ArrowUpRight className="w-3.5 h-3.5" />}
                       </div>
                       <div>
-                        <p className="font-semibold text-xs text-gray-900 leading-tight">{tx.title}</p>
-                        <span className="text-[10px] text-gray-400">
-                          {new Date(tx.createdAt).toLocaleDateString(isEn ? 'en-US' : 'id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
+                        <p className="font-semibold text-xs text-gray-900 leading-tight">
+                          {tx.type === 'income'
+                            ? (isEn ? `Sales income ${tx.referenceId || ''}` : `Pemasukan penjualan ${tx.referenceId || ''}`)
+                            : (isEn ? 'Balance payout' : 'Pencairan saldo')}
+                        </p>
+                        <span className="text-[10px] text-gray-400">{formatDate(tx.createdAt, isEn)}</span>
                       </div>
                     </div>
 
                     <div className="text-right">
-                      <p className={`font-bold text-xs ${
-                        tx.type === 'income' ? 'text-emerald-700' : 'text-gray-900'
-                      }`}>
+                      <p className={`font-bold text-xs ${tx.type === 'income' ? 'text-emerald-700' : 'text-gray-900'}`}>
                         {tx.type === 'income' ? `+${formatRupiah(tx.amount)}` : `-${formatRupiah(tx.amount)}`}
                       </p>
-                      <span className={`inline-block px-1 py-0.2 rounded text-[9px] font-semibold capitalize ${
-                        tx.status === 'completed'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
-                          : tx.status === 'pending'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-100'
-                          : 'bg-red-50 text-red-700 border border-red-100'
-                      }`}>
-                        {tx.status === 'completed' ? (isEn ? 'Completed' : 'Selesai') : tx.status === 'pending' ? (isEn ? 'Pending' : 'Menunggu') : (isEn ? 'Rejected' : 'Ditolak')}
-                      </span>
+                      {tx.type === 'withdrawal' ? statusBadge(tx.status) : null}
                     </div>
                   </div>
                 ))
               )}
             </div>
           )}
-
         </div>
-
       </div>
     </div>
   );
