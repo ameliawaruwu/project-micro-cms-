@@ -15,7 +15,11 @@ export type AdminTab =
   | 'settings'
   | 'users'
   | 'tickets'
-  | 'my-tickets';
+  | 'my-tickets'
+  | 'approvals'
+  | 'audit-log'
+  | 'analytics'
+  | 'ai-assistant';
 
 export interface AdminNavItem {
   id: AdminTab;

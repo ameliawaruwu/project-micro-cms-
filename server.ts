@@ -21,6 +21,8 @@ import { shipmentRouter } from './backend/shipmentController';
 import { sendOrderPaidEmail } from './backend/orderEmail';
 import { createKroomoneyRouter, kroomoneyWebhookHandlers } from './backend/kroomoneyController';
 import { fetchKroomoneyPaymentStatus, isKroomoneyConfigured } from './backend/kroomoneyClient';
+import { createGovernanceRouter } from './backend/governanceController';
+import { governanceAgentHandler } from './backend/governanceAgent';
 
 dotenv.config();
 
@@ -860,38 +862,56 @@ app.post('/api/domains/confirm-payment', async (req, res) => {
 
 // 4b.2b Konfirmasi pembayaran paket dari halaman Billing: server sendiri yang menanyakan status
 // ke Duitku, lalu mengaktifkan paket bila lunas. Browser tidak bisa lagi menandai "paid".
+/** Verifikasi pembayaran paket ke gateway lalu aktifkan; dipakai halaman Billing & Antrean Persetujuan. */
+async function confirmSubscriptionPayment(subscriptionId: string): Promise<{ status: number; body: Record<string, any> }> {
+  const subRes = await pool.query(
+    'SELECT id, order_id, invoice_number, status FROM store_subscriptions WHERE id = $1 LIMIT 1',
+    [subscriptionId]
+  );
+  const sub = subRes.rows[0];
+  if (!sub) return { status: 404, body: { success: false, message: 'Tagihan tidak ditemukan.' } };
+
+  if (sub.status !== 'paid') {
+    const orderId = String(sub.order_id || sub.invoice_number || '').trim();
+    if (!orderId) return { status: 400, body: { success: false, message: 'Tagihan belum memiliki ID pembayaran.' } };
+    const status = await verifyGatewayPayment(orderId);
+    if (!status.paid) return { status: 200, body: { success: false, paid: false, message: status.message } };
+    const activated = await activatePaidSubscription(orderId, status.amount);
+    if (!activated) return { status: 409, body: { success: false, message: 'Nominal pembayaran tidak sesuai tagihan.' } };
+    return { status: 200, body: { success: true, paid: true, ...activated } };
+  }
+
+  const activated = await activatePaidSubscription(sub.id, null);
+  return { status: 200, body: { success: true, paid: true, ...activated } };
+}
+
 app.post('/api/billing/confirm-payment', async (req, res) => {
   try {
     const subscriptionId = String(req.body?.subscriptionId || '').trim();
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(subscriptionId)) {
       return res.status(400).json({ success: false, message: 'ID tagihan tidak valid.' });
     }
-    const subRes = await pool.query(
-      'SELECT id, order_id, invoice_number, status FROM store_subscriptions WHERE id = $1 LIMIT 1',
-      [subscriptionId]
-    );
-    const sub = subRes.rows[0];
-    if (!sub) return res.status(404).json({ success: false, message: 'Tagihan tidak ditemukan.' });
-
-    if (sub.status !== 'paid') {
-      const orderId = String(sub.order_id || sub.invoice_number || '').trim();
-      if (!orderId) return res.status(400).json({ success: false, message: 'Tagihan belum memiliki ID pembayaran.' });
-      const status = await verifyGatewayPayment(orderId);
-      if (!status.paid) {
-        return res.status(200).json({ success: false, paid: false, message: status.message });
-      }
-      const activated = await activatePaidSubscription(orderId, status.amount);
-      if (!activated) return res.status(409).json({ success: false, message: 'Nominal pembayaran tidak sesuai tagihan.' });
-      return res.status(200).json({ success: true, paid: true, ...activated });
-    }
-
-    const activated = await activatePaidSubscription(sub.id, null);
-    return res.status(200).json({ success: true, paid: true, ...activated });
+    const out = await confirmSubscriptionPayment(subscriptionId);
+    return res.status(out.status).json(out.body);
   } catch (err: any) {
     console.error('[Billing confirm-payment]', err?.message);
     return res.status(502).json({ success: false, message: 'Gagal memverifikasi pembayaran. Coba lagi beberapa saat.' });
   }
 });
+
+// Modul Pengelola: log audit, antrean persetujuan, analitik, anomali, agen AI.
+app.use(
+  '/api/governance',
+  createGovernanceRouter(
+    {
+      confirmSubscriptionPayment: async (id) => {
+        const out = await confirmSubscriptionPayment(id);
+        return { paid: !!out.body.paid, message: out.body.message };
+      },
+    },
+    governanceAgentHandler
+  )
+);
 
 // 4b.3 Check Transaction Status
 app.post('/api/duitku/check-status', async (req, res) => {

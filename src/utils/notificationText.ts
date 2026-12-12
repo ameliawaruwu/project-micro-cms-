@@ -79,6 +79,11 @@ export const notificationText = (n: AppNotification, isEn: boolean): Text => {
         ? { title: 'Your store has been suspended', body: `"${str(d.store)}" was suspended by ${by}. Buyers cannot open it or place orders. Contact your community manager or open a support ticket.` }
         : { title: 'Toko Anda ditangguhkan', body: `"${str(d.store)}" ditangguhkan oleh ${by}. Pembeli tidak bisa membuka toko atau memesan. Hubungi pengelola komunitas atau ajukan tiket bantuan.` };
     }
+    case 'governance_notice':
+      // Pesan pengelola (usulan agen yang sudah disetujui manusia); isi pesan ditulis apa adanya.
+      return isEn
+        ? { title: 'Message from your community manager', body: str(d.message) }
+        : { title: 'Pesan dari pengelola', body: str(d.message) };
     case 'store_unsuspended':
       return isEn
         ? { title: 'Your store is active again', body: `"${str(d.store)}" has been reactivated and is open to buyers.` }

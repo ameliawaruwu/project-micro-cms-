@@ -43,6 +43,10 @@ const ADMIN_SEGMENTS: Record<AdminTab, string> = {
   users: 'pengguna',
   tickets: 'tiket',
   'my-tickets': 'tiket-saya',
+  approvals: 'antrean',
+  'audit-log': 'audit',
+  analytics: 'analitik',
+  'ai-assistant': 'asisten-ai',
 };
 
 const STORE_ID_REGEX = /^[A-Za-z0-9_-]{1,80}$/;

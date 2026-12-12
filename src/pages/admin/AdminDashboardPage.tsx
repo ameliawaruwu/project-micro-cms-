@@ -12,6 +12,10 @@ import {
   Users,
   Package,
   UserCog,
+  ClipboardCheck,
+  History,
+  BarChart3,
+  Bot,
 } from 'lucide-react';
 import { SupportAgentIcon } from '../../components/common/icons/SupportAgentIcon';
 import { Store, WithdrawalRequest, AdminPlatformStats, Order, BillingPlan, BillingSubscription, User } from '../../types';
@@ -41,6 +45,12 @@ import { AdminProductsTab } from './tabs/AdminProductsTab';
 import { AdminUsersTab } from './tabs/AdminUsersTab';
 import { AdminTicketsTab } from './tabs/AdminTicketsTab';
 import { AdminCommunityMembersTab } from './tabs/AdminCommunityMembersTab';
+import { AdminApprovalQueueTab } from './tabs/AdminApprovalQueueTab';
+import { AdminAuditLogTab } from './tabs/AdminAuditLogTab';
+import { AdminAnalyticsTab } from './tabs/AdminAnalyticsTab';
+import { AdminAgentTab } from './tabs/AdminAgentTab';
+import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
+import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
 import { ticketService } from '../../services/ticketService';
 import {
@@ -150,12 +160,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // - Sub Admin Utama: Dashboard, Kelola Toko Binaan (suspend/aktifkan), Halaman Komunitas, Anggota Komunitas
   // - Sub Admin Produk: Dashboard, Data Toko Binaan (lihat saja), Produk (tambah & nonaktifkan), Anggota Komunitas (lihat saja)
   useEffect(() => {
+    // Modul Pengelola: Sub-Admin Utama memakai semua menu tata kelola; Sub-Admin Produk tanpa Antrean.
+    const governanceTabs: AdminTab[] = ['approvals', 'audit-log', 'analytics', 'ai-assistant'];
+    const isGovernanceTab = governanceTabs.includes(activeTab);
     if (isSubAdminUmum) {
-      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members') {
+      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isGovernanceTab) {
         setActiveTab('overview');
       }
     } else if (isSubAdminProduk) {
-      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'products' && activeTab !== 'my-tickets' && activeTab !== 'community-members') {
+      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'products' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && (!isGovernanceTab || activeTab === 'approvals')) {
         setActiveTab('overview');
       }
     } else if (isSubAdmin) {
@@ -164,7 +177,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         activeTab !== 'communities' &&
         activeTab !== 'stores' &&
         activeTab !== 'products' &&
-        activeTab !== 'my-tickets' && activeTab !== 'community-members'
+        activeTab !== 'my-tickets' && activeTab !== 'community-members' &&
+        !isGovernanceTab
       ) {
         setActiveTab('overview');
       }
@@ -238,6 +252,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   useEffect(() => {
     refreshPendingTickets();
   }, [refreshPendingTickets]);
+
+  // Jumlah item Antrean Persetujuan (badge menu). Sub-Admin Produk tidak memakai antrean.
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const refreshApprovalsCount = React.useCallback(async () => {
+    if (isSubAdminProduk && !isSubAdminUmum) return;
+    try {
+      const res = await governanceService.getApprovals();
+      setPendingApprovalsCount(res.items.length);
+    } catch {
+      // Migrasi modul pengelola belum diterapkan / server tidak terjangkau: badge disembunyikan.
+      setPendingApprovalsCount(0);
+    }
+  }, [isSubAdminProduk, isSubAdminUmum]);
+
+  useEffect(() => {
+    refreshApprovalsCount();
+  }, [refreshApprovalsCount]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -631,6 +662,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
+          id: 'analytics',
+          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
+          icon: BarChart3,
+        },
+        {
+          id: 'approvals',
+          label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
+          icon: ClipboardCheck,
+          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+        },
+        {
+          id: 'audit-log',
+          label: language === 'en' ? 'Audit Log' : 'Log Audit',
+          icon: History,
+        },
+        {
+          id: 'ai-assistant',
+          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          icon: Bot,
+        },
+        {
           id: 'my-tickets',
           label: language === 'en' ? 'Support Tickets' : 'Tiket Bantuan',
           icon: SupportAgentIcon,
@@ -658,6 +710,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           id: 'community-members',
           label: language === 'en' ? 'Community Merchant Members' : 'Anggota Merchant Komunitas',
           icon: Users,
+        },
+        {
+          id: 'analytics',
+          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
+          icon: BarChart3,
+        },
+        {
+          id: 'audit-log',
+          label: language === 'en' ? 'Audit Log' : 'Log Audit',
+          icon: History,
+        },
+        {
+          id: 'ai-assistant',
+          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          icon: Bot,
         },
         {
           id: 'my-tickets',
@@ -694,6 +761,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
+          id: 'analytics',
+          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
+          icon: BarChart3,
+        },
+        {
+          id: 'approvals',
+          label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
+          icon: ClipboardCheck,
+          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+        },
+        {
+          id: 'audit-log',
+          label: language === 'en' ? 'Audit Log' : 'Log Audit',
+          icon: History,
+        },
+        {
+          id: 'ai-assistant',
+          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          icon: Bot,
+        },
+        {
           id: 'my-tickets',
           label: language === 'en' ? 'Support Tickets' : 'Tiket Bantuan',
           icon: SupportAgentIcon,
@@ -701,6 +789,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       ]
     : [
         { id: 'overview', label: language === 'en' ? 'Dashboard' : 'Dashboard', icon: LayoutDashboard },
+        { id: 'analytics', label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem', icon: BarChart3 },
+        {
+          id: 'approvals',
+          label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
+          icon: ClipboardCheck,
+          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+        },
         { id: 'stores', label: language === 'en' ? 'Manage Stores' : 'Kelola Toko', icon: StoreIcon, count: stores.length },
         { id: 'products', label: language === 'en' ? 'Products' : 'Produk', icon: Package },
         { id: 'communities', label: language === 'en' ? 'Communities' : 'Komunitas', icon: Users },
@@ -735,6 +830,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           badge: processingOrdersCount > 0 ? processingOrdersCount : undefined,
         },
         { id: 'transactions', label: language === 'en' ? 'Transaction Logs' : 'Log Transaksi', icon: Receipt },
+        { id: 'audit-log', label: language === 'en' ? 'Audit Log' : 'Log Audit', icon: History },
+        { id: 'ai-assistant', label: language === 'en' ? 'AI Assistant' : 'Asisten AI', icon: Bot },
         { id: 'settings', label: language === 'en' ? 'System Settings' : 'Pengaturan Sistem', icon: SettingsIcon },
       ];
 
@@ -795,6 +892,35 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               isSubAdminProduk={isSubAdminProduk}
               communityName={loggedInUser?.communityName}
             />
+          )}
+
+          {activeTab === 'overview' && (
+            <GovernanceAnomalyPanel isEn={isEn} limit={5} onOpenAll={() => selectTab('analytics')} />
+          )}
+
+          {activeTab === 'analytics' && (
+            <AdminAnalyticsTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
+          )}
+
+          {activeTab === 'approvals' && !(isSubAdminProduk && !isSubAdminUmum) && (
+            <AdminApprovalQueueTab
+              isEn={isEn}
+              onShowToast={showToast}
+              onNavigate={selectTab}
+              onChanged={() => {
+                refreshApprovalsCount();
+                refreshPendingTickets();
+                loadData();
+              }}
+            />
+          )}
+
+          {activeTab === 'audit-log' && (
+            <AdminAuditLogTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
+          )}
+
+          {activeTab === 'ai-assistant' && (
+            <AdminAgentTab isEn={isEn} language={isEn ? 'en' : 'id'} isSubAdmin={isSubAdmin} onNavigate={selectTab} />
           )}
 
           {activeTab === 'products' && (
