@@ -96,6 +96,17 @@ export const adminRoutePath = (tab: AdminTab, storeId?: string | null): string =
   return seg ? `/admin/${seg}` : '/admin';
 };
 
+/**
+ * Path panel untuk kolom `notifications.link` (kunci tab merchant atau admin;
+ * keduanya tidak bertabrakan). Dipakai service worker Web Push saat notifikasi diklik.
+ */
+export const notificationLinkPath = (link: string | null | undefined): string => {
+  const key = String(link || '');
+  if (key in MERCHANT_SEGMENTS) return merchantTabPath(key as MerchantTab);
+  if (key in ADMIN_SEGMENTS) return adminRoutePath(key as AdminTab);
+  return '/';
+};
+
 /** Rute admin dari path `/admin/...`; null bila bukan path admin / segmen tak dikenal. */
 export const parseAdminPath = (pathname: string): AdminRoute | null => {
   const parts = splitPath(pathname);

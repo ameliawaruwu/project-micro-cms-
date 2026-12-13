@@ -23,6 +23,7 @@ import { createKroomoneyRouter, kroomoneyWebhookHandlers } from './backend/kroom
 import { fetchKroomoneyPaymentStatus, isKroomoneyConfigured } from './backend/kroomoneyClient';
 import { createGovernanceRouter } from './backend/governanceController';
 import { governanceAgentHandler } from './backend/governanceAgent';
+import { createNotificationRouter, startNotificationJobs } from './backend/notificationPush';
 
 dotenv.config();
 
@@ -899,6 +900,9 @@ app.post('/api/billing/confirm-payment', async (req, res) => {
   }
 });
 
+// Notifikasi: pengaturan per pengguna & Web Push.
+app.use('/api/notifications', createNotificationRouter());
+
 // Modul Pengelola: log audit, antrean persetujuan, analitik, anomali, agen AI.
 app.use(
   '/api/governance',
@@ -1089,4 +1093,6 @@ app.listen(PORT, () => {
   console.log(`Server is running securely on http://localhost:${PORT}`);
   // Pesanan non-COD yang tidak dibayar dalam 24 jam dibatalkan otomatis.
   startOrderExpiryJob();
+  // Web Push (antrean notifikasi) + notifikasi terjadwal (langganan, SLA antrean, anomali).
+  startNotificationJobs();
 });

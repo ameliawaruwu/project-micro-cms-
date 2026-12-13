@@ -10,11 +10,15 @@ import {
   UserPlus,
   CheckCheck,
   X,
+  Settings,
+  BellRing,
 } from 'lucide-react';
 import { SupportAgentIcon } from './icons/SupportAgentIcon';
 import { notificationService, AppNotification } from '../../services/notificationService';
 import { notificationText } from '../../utils/notificationText';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { NotificationSettingsModal } from './NotificationSettingsModal';
+import { pushService } from '../../services/pushService';
 
 interface NotificationBellProps {
   /** Dipanggil saat notifikasi diklik: tab tujuan & toko terkait (bila ada). */
@@ -22,11 +26,13 @@ interface NotificationBellProps {
 }
 
 const POLL_MS = 45_000;
+const PUSH_PROMPT_KEY = 'lapakq_push_prompt_dismissed';
 
 const iconFor = (type: string) => {
   if (type.startsWith('order_paid') || type.startsWith('withdrawal')) return Wallet;
   if (type.startsWith('order')) return ShoppingBag;
-  if (type.startsWith('product')) return Package;
+  if (type.startsWith('product') || type.startsWith('stock')) return Package;
+  if (type.startsWith('subscription')) return Receipt;
   if (type.startsWith('community_invoice')) return Receipt;
   if (type.startsWith('community') || type.startsWith('join_request')) return Users;
   if (type.startsWith('ticket')) return SupportAgentIcon;
@@ -50,8 +56,10 @@ const timeAgo = (iso: string, isEn: boolean) => {
 };
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }) => {
-  const { isEn } = useLanguage();
+  const { isEn, language } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showPushPrompt, setShowPushPrompt] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -75,6 +83,45 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refresh]);
+
+  // Push masuk saat tab terbuka → lonceng langsung dimuat ulang (tanpa menunggu polling).
+  useEffect(() => {
+    if (!pushService.isSupported()) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'lapakq-notification') refresh();
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [refresh]);
+
+  // Sinkronkan bahasa & pemilik perangkat yang sudah aktif; tawarkan aktivasi bila belum.
+  useEffect(() => {
+    let alive = true;
+    pushService.sync(language === 'en' ? 'en' : 'id');
+    pushService.deviceState().then((state) => {
+      if (!alive) return;
+      const dismissed = (() => {
+        try {
+          return localStorage.getItem(PUSH_PROMPT_KEY) === '1';
+        } catch {
+          return false;
+        }
+      })();
+      setShowPushPrompt(state === 'off' && !dismissed);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [language, settingsOpen]);
+
+  const dismissPushPrompt = () => {
+    setShowPushPrompt(false);
+    try {
+      localStorage.setItem(PUSH_PROMPT_KEY, '1');
+    } catch {
+      /* abaikan */
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -151,6 +198,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
         <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white border border-[#E5E0DD] rounded-xl shadow-lg z-50 overflow-hidden">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#E5E0DD]">
             <p className="text-xs font-bold text-[#241A1A]">{isEn ? 'Notifications' : 'Notifikasi'}</p>
+            <div className="flex items-center gap-2">
             {unread > 0 && (
               <button
                 type="button"
@@ -161,7 +209,51 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
                 {isEn ? 'Mark all read' : 'Tandai semua dibaca'}
               </button>
             )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="p-1 rounded-md text-[#706866] hover:text-[#66000E] hover:bg-[#FAF7F7] cursor-pointer"
+                aria-label={isEn ? 'Notification settings' : 'Pengaturan notifikasi'}
+                title={isEn ? 'Notification settings' : 'Pengaturan notifikasi'}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
+
+          {showPushPrompt && (
+            <div className="flex items-start gap-2 px-3.5 py-2.5 border-b border-[#E5E0DD] bg-[#FAF7F7]">
+              <BellRing className="w-3.5 h-3.5 text-[#66000E] mt-0.5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] leading-snug text-[#241A1A]">
+                  {isEn
+                    ? 'Turn on browser notifications so you never miss an update, even when this tab is closed.'
+                    : 'Aktifkan notifikasi browser agar tidak ketinggalan pembaruan, walau tab ini ditutup.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="mt-1 text-[10px] font-semibold text-[#66000E] hover:underline cursor-pointer"
+                >
+                  {isEn ? 'Turn on' : 'Aktifkan'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={dismissPushPrompt}
+                className="p-0.5 rounded text-[#A39C9A] hover:text-[#66000E] cursor-pointer"
+                aria-label={isEn ? 'Dismiss' : 'Tutup'}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
 
           <div className="max-h-[min(24rem,70vh)] overflow-y-auto">
             {loading && items.length === 0 ? (
@@ -224,6 +316,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
           </div>
         </div>
       )}
+      <NotificationSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 };
