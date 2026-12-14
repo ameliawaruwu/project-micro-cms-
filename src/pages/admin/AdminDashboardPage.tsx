@@ -17,6 +17,7 @@ import {
   BarChart3,
   Bot,
   BadgeCheck,
+  MessagesSquare,
 } from 'lucide-react';
 import { SupportAgentIcon } from '../../components/common/icons/SupportAgentIcon';
 import { Store, WithdrawalRequest, AdminPlatformStats, Order, BillingPlan, BillingSubscription, User } from '../../types';
@@ -53,6 +54,7 @@ import { AdminAgentTab } from './tabs/AdminAgentTab';
 import { AdminCurationTab } from './tabs/AdminCurationTab';
 import { AdminShoppingAssistantTab } from './tabs/AdminShoppingAssistantTab';
 import { ShoppingAssistantPanel } from './components/ShoppingAssistantPanel';
+import { AdminPortalTab } from './tabs/AdminPortalTab';
 import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
 import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
@@ -166,7 +168,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   useEffect(() => {
     // Modul Komunitas: Kurasi Produk & Asisten Belanja untuk kedua sub-admin. Menu Modul Pengelola
     // (analitik, antrean, log audit, asisten AI pengelola) hanya untuk super admin.
-    const isCommunityModuleTab = activeTab === 'curation' || activeTab === 'shopping-assistant';
+    const isCommunityModuleTab = activeTab === 'curation' || activeTab === 'shopping-assistant' || activeTab === 'portal';
     if (isSubAdminUmum) {
       if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isCommunityModuleTab) {
         setActiveTab('overview');
@@ -673,6 +675,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: BadgeCheck,
         },
         {
+          id: 'portal',
+          label: language === 'en' ? 'Community Portal' : 'Portal Komunitas',
+          icon: MessagesSquare,
+        },
+        {
           id: 'shopping-assistant',
           label: language === 'en' ? 'Shopping Assistant' : 'Asisten Belanja',
           icon: Bot,
@@ -710,6 +717,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           id: 'community-members',
           label: language === 'en' ? 'Community Merchant Members' : 'Anggota Merchant Komunitas',
           icon: Users,
+        },
+        {
+          id: 'portal',
+          label: language === 'en' ? 'Community Portal' : 'Portal Komunitas',
+          icon: MessagesSquare,
         },
         {
           id: 'shopping-assistant',
@@ -904,6 +916,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               onShowToast={showToast}
               canCurate={isSubAdminProduk && !isSubAdminUmum}
             />
+          )}
+
+          {activeTab === 'portal' && (isSubAdminUmum || isSubAdminProduk) && (
+            <AdminPortalTab currentUser={loggedInUser} language={language} onShowToast={showToast} />
           )}
 
           {activeTab === 'shopping-assistant' && (isSubAdminUmum || isSubAdminProduk) && (

@@ -36,6 +36,13 @@ const WITHDRAWAL_STATUS: Record<string, { id: string; en: string }> = {
   rejected: { id: 'ditolak', en: 'rejected' },
 };
 
+const PORTAL_KIND: Record<string, { id: string; en: string }> = {
+  announcement: { id: 'pengumuman', en: 'announcement' },
+  discussion: { id: 'diskusi', en: 'discussion' },
+  tip: { id: 'tips produk', en: 'product tip' },
+  curation_report: { id: 'laporan kurasi', en: 'curation report' },
+};
+
 const ROLE_LABEL: Record<string, { id: string; en: string }> = {
   merchant: { id: 'pemilik toko', en: 'store owner' },
   sub_admin: { id: 'Sub-Admin Utama', en: 'Main Sub-Admin' },
@@ -154,6 +161,16 @@ export const notificationText = (n: AppNotification, isEn: boolean): Text => {
       return isEn
         ? { title: 'Community invoice paid', body: `${str(d.community, 'A community')} paid ${str(d.invoice_number, '')} (${money(d.amount)}).` }
         : { title: 'Tagihan komunitas lunas', body: `${str(d.community, 'Komunitas')} melunasi ${str(d.invoice_number, '')} (${money(d.amount)}).` };
+    case 'portal_post_new': {
+      const kind = pick(PORTAL_KIND, d.kind, isEn);
+      return isEn
+        ? { title: `New ${kind} in the Community Portal`, body: `${str(d.author, 'A staff member')}: ${str(d.title, '')}` }
+        : { title: `${kind.charAt(0).toUpperCase()}${kind.slice(1)} baru di Portal Komunitas`, body: `${str(d.author, 'Staf')}: ${str(d.title, '')}` };
+    }
+    case 'portal_comment_new':
+      return isEn
+        ? { title: 'New comment in the Community Portal', body: `${str(d.author, 'A staff member')} commented on "${str(d.title, '')}".` }
+        : { title: 'Komentar baru di Portal Komunitas', body: `${str(d.author, 'Staf')} mengomentari "${str(d.title, '')}".` };
     default:
       return { title: n.title, body: n.body || '' };
   }

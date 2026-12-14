@@ -21,7 +21,8 @@ export type AdminTab =
   | 'analytics'
   | 'ai-assistant'
   | 'curation'
-  | 'shopping-assistant';
+  | 'shopping-assistant'
+  | 'portal';
 
 export interface AdminNavItem {
   id: AdminTab;
