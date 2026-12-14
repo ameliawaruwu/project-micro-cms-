@@ -23,6 +23,7 @@ import { createKroomoneyRouter, kroomoneyWebhookHandlers } from './backend/kroom
 import { fetchKroomoneyPaymentStatus, isKroomoneyConfigured } from './backend/kroomoneyClient';
 import { createGovernanceRouter } from './backend/governanceController';
 import { governanceAgentHandler } from './backend/governanceAgent';
+import { communityAssistantHandler } from './backend/communityAssistant';
 
 dotenv.config();
 
@@ -912,6 +913,9 @@ app.use(
     governanceAgentHandler
   )
 );
+
+// Modul Komunitas: Asisten Belanja untuk Sub-Admin Utama & Sub-Admin Produk (agen AI, hanya baca).
+app.post('/api/community/assistant/chat', communityAssistantHandler);
 
 // 4b.3 Check Transaction Status
 app.post('/api/duitku/check-status', async (req, res) => {

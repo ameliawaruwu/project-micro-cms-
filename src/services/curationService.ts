@@ -194,3 +194,43 @@ class CurationService {
 }
 
 export const curationService = new CurationService();
+
+/**
+ * Draf penilaian dari Asisten Belanja ("Pakai usulan"). Disimpan sementara di sessionStorage
+ * lalu dibaca tab Kurasi untuk MENGISI form; penyimpanan tetap lewat tombol "Simpan penilaian".
+ */
+export interface CurationDraft {
+  productId: string;
+  status: CurationStatus;
+  note?: string;
+  isFeatured?: boolean;
+}
+
+const DRAFT_KEY = 'lapakq_curation_draft';
+
+export function setCurationDraft(draft: CurationDraft): void {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // sessionStorage tidak tersedia: draf diabaikan.
+  }
+}
+
+export function takeCurationDraft(): CurationDraft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    sessionStorage.removeItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || typeof d.productId !== 'string') return null;
+    if (!['recommended', 'needs_improvement', 'not_recommended'].includes(d.status)) return null;
+    return {
+      productId: d.productId,
+      status: d.status,
+      note: typeof d.note === 'string' ? d.note.slice(0, CURATION_NOTE_MAX) : undefined,
+      isFeatured: !!d.isFeatured && d.status === 'recommended',
+    };
+  } catch {
+    return null;
+  }
+}

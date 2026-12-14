@@ -51,6 +51,7 @@ import { AdminAuditLogTab } from './tabs/AdminAuditLogTab';
 import { AdminAnalyticsTab } from './tabs/AdminAnalyticsTab';
 import { AdminAgentTab } from './tabs/AdminAgentTab';
 import { AdminCurationTab } from './tabs/AdminCurationTab';
+import { AdminShoppingAssistantTab } from './tabs/AdminShoppingAssistantTab';
 import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
 import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
@@ -162,17 +163,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // - Sub Admin Utama: Dashboard, Kelola Toko Binaan (suspend/aktifkan), Halaman Komunitas, Anggota Komunitas
   // - Sub Admin Produk: Dashboard, Data Toko Binaan (lihat saja), Produk (tambah & nonaktifkan), Anggota Komunitas (lihat saja)
   useEffect(() => {
-    // Modul Pengelola: Sub-Admin Utama memakai semua menu tata kelola; Sub-Admin Produk tanpa Antrean.
-    const governanceTabs: AdminTab[] = ['approvals', 'audit-log', 'analytics', 'ai-assistant'];
-    const isGovernanceTab = governanceTabs.includes(activeTab);
-    // Modul Komunitas: Kurasi Produk (Sub-Admin Produk menilai, Sub-Admin Utama melihat ringkasan).
-    const isCurationTab = activeTab === 'curation';
+    // Modul Komunitas: Kurasi Produk & Asisten Belanja untuk kedua sub-admin. Menu Modul Pengelola
+    // (analitik, antrean, log audit, asisten AI pengelola) hanya untuk super admin.
+    const isCommunityModuleTab = activeTab === 'curation' || activeTab === 'shopping-assistant';
     if (isSubAdminUmum) {
-      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isGovernanceTab && !isCurationTab) {
+      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isCommunityModuleTab) {
         setActiveTab('overview');
       }
     } else if (isSubAdminProduk) {
-      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'products' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isCurationTab && (!isGovernanceTab || activeTab === 'approvals')) {
+      if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'products' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isCommunityModuleTab) {
         setActiveTab('overview');
       }
     } else if (isSubAdmin) {
@@ -182,7 +181,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         activeTab !== 'stores' &&
         activeTab !== 'products' &&
         activeTab !== 'my-tickets' && activeTab !== 'community-members' &&
-        !isGovernanceTab
+        !isCommunityModuleTab
       ) {
         setActiveTab('overview');
       }
@@ -257,10 +256,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     refreshPendingTickets();
   }, [refreshPendingTickets]);
 
-  // Jumlah item Antrean Persetujuan (badge menu). Sub-Admin Produk tidak memakai antrean.
+  // Jumlah item Antrean Persetujuan (badge menu). Antrean hanya untuk super admin.
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const refreshApprovalsCount = React.useCallback(async () => {
-    if (isSubAdminProduk && !isSubAdminUmum) return;
+    if (isSubAdmin) return;
     try {
       const res = await governanceService.getApprovals();
       setPendingApprovalsCount(res.items.length);
@@ -268,7 +267,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       // Migrasi modul pengelola belum diterapkan / server tidak terjangkau: badge disembunyikan.
       setPendingApprovalsCount(0);
     }
-  }, [isSubAdminProduk, isSubAdminUmum]);
+  }, [isSubAdmin]);
 
   useEffect(() => {
     refreshApprovalsCount();
@@ -671,24 +670,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: BadgeCheck,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
-          id: 'approvals',
-          label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
-          icon: ClipboardCheck,
-          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
-        },
-        {
-          id: 'audit-log',
-          label: language === 'en' ? 'Audit Log' : 'Log Audit',
-          icon: History,
-        },
-        {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          id: 'shopping-assistant',
+          label: language === 'en' ? 'Shopping Assistant' : 'Asisten Belanja',
           icon: Bot,
         },
         {
@@ -726,18 +709,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
-          id: 'audit-log',
-          label: language === 'en' ? 'Audit Log' : 'Log Audit',
-          icon: History,
-        },
-        {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          id: 'shopping-assistant',
+          label: language === 'en' ? 'Shopping Assistant' : 'Asisten Belanja',
           icon: Bot,
         },
         {
@@ -775,24 +748,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
-          id: 'approvals',
-          label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
-          icon: ClipboardCheck,
-          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
-        },
-        {
-          id: 'audit-log',
-          label: language === 'en' ? 'Audit Log' : 'Log Audit',
-          icon: History,
-        },
-        {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
+          id: 'shopping-assistant',
+          label: language === 'en' ? 'Shopping Assistant' : 'Asisten Belanja',
           icon: Bot,
         },
         {
@@ -908,15 +865,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             />
           )}
 
-          {activeTab === 'overview' && (
+          {activeTab === 'overview' && !isSubAdmin && (
             <GovernanceAnomalyPanel isEn={isEn} limit={5} onOpenAll={() => selectTab('analytics')} />
           )}
 
-          {activeTab === 'analytics' && (
+          {activeTab === 'analytics' && !isSubAdmin && (
             <AdminAnalyticsTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
           )}
 
-          {activeTab === 'approvals' && !(isSubAdminProduk && !isSubAdminUmum) && (
+          {activeTab === 'approvals' && !isSubAdmin && (
             <AdminApprovalQueueTab
               isEn={isEn}
               onShowToast={showToast}
@@ -929,11 +886,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             />
           )}
 
-          {activeTab === 'audit-log' && (
+          {activeTab === 'audit-log' && !isSubAdmin && (
             <AdminAuditLogTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
           )}
 
-          {activeTab === 'ai-assistant' && (
+          {activeTab === 'ai-assistant' && !isSubAdmin && (
             <AdminAgentTab isEn={isEn} language={isEn ? 'en' : 'id'} isSubAdmin={isSubAdmin} onNavigate={selectTab} />
           )}
 
@@ -943,6 +900,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               language={language}
               onShowToast={showToast}
               canCurate={isSubAdminProduk && !isSubAdminUmum}
+            />
+          )}
+
+          {activeTab === 'shopping-assistant' && (isSubAdminUmum || isSubAdminProduk) && (
+            <AdminShoppingAssistantTab
+              isEn={isEn}
+              language={isEn ? 'en' : 'id'}
+              canCurate={isSubAdminProduk && !isSubAdminUmum}
+              communityName={loggedInUser?.communityName}
+              onNavigate={selectTab}
             />
           )}
 

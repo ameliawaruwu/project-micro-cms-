@@ -48,6 +48,7 @@ const ADMIN_SEGMENTS: Record<AdminTab, string> = {
   analytics: 'analitik',
   'ai-assistant': 'asisten-ai',
   curation: 'kurasi',
+  'shopping-assistant': 'asisten-belanja',
 };
 
 const STORE_ID_REGEX = /^[A-Za-z0-9_-]{1,80}$/;

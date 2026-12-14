@@ -30,6 +30,8 @@ import {
   ProductCuration,
   CURATION_NOTE_MAX,
   CURATION_NOTE_MIN,
+  CurationDraft,
+  takeCurationDraft,
 } from '../../../services/curationService';
 import { storeInCommunity } from '../../../utils/communityMembership';
 import { formatRupiah } from '../../../utils/formatters';
@@ -93,6 +95,7 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<CurationHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [fromAssistant, setFromAssistant] = useState(false);
 
   const communityId = currentUser?.communityId;
   const communityName = (currentUser?.communityName || '').trim();
@@ -110,9 +113,16 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
         ? (allStores || []).filter((s) => storeInCommunity(s, communityId, communityName.toLowerCase()))
         : [];
       const storeIds = new Set(scopedStores.map((s) => s.id));
+      const scopedProducts = (allProducts || []).filter((p) => storeIds.has(p.storeId));
+      const curationMap = new Map(rows.map((r) => [r.productId, r]));
       setStores(scopedStores);
-      setProducts((allProducts || []).filter((p) => storeIds.has(p.storeId)));
-      setCurations(new Map(rows.map((r) => [r.productId, r])));
+      setProducts(scopedProducts);
+      setCurations(curationMap);
+
+      // Usulan dari Asisten Belanja ("Pakai usulan"): isi form, manusia yang menyimpan.
+      const draft = canCurate ? takeCurationDraft() : null;
+      const draftProduct = draft ? scopedProducts.find((p) => p.id === draft.productId) : undefined;
+      if (draft && draftProduct) openProduct(draftProduct, curationMap.get(draftProduct.id), draft);
     } catch (err) {
       console.error('[AdminCurationTab] load error:', err);
       setLoadError(true);
@@ -166,12 +176,13 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products, curations, searchQuery, storeFilter, statusFilter, storesById]);
 
-  const openProduct = async (p: Product) => {
-    const c = curations.get(p.id);
+  const openProduct = async (p: Product, current?: ProductCuration, draft?: CurationDraft) => {
+    const c = current ?? curations.get(p.id);
     setSelected(p);
-    setFormStatus(c?.status || null);
-    setFormNote(c?.note || '');
-    setFormFeatured(!!c?.isFeatured);
+    setFormStatus(draft?.status || c?.status || null);
+    setFormNote(draft ? draft.note || '' : c?.note || '');
+    setFormFeatured(draft ? !!draft.isFeatured : !!c?.isFeatured);
+    setFromAssistant(!!draft);
     setFormError('');
     setHistory([]);
     setHistoryLoading(true);
@@ -563,6 +574,13 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
 
               {canCurate ? (
                 <div className="space-y-3">
+                  {fromAssistant && (
+                    <p className="text-[11px] text-[#66000E] bg-[#66000E]/5 border border-[#66000E]/15 rounded-lg px-3 py-2">
+                      {isEn
+                        ? 'Filled from the Shopping Assistant’s proposal. Review it before saving.'
+                        : 'Diisi dari usulan Asisten Belanja. Periksa kembali sebelum menyimpan.'}
+                    </p>
+                  )}
                   <fieldset>
                     <legend className="text-xs font-semibold text-gray-700 mb-1.5">{isEn ? 'Curation result' : 'Hasil kurasi'}</legend>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
