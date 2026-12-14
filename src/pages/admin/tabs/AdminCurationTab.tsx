@@ -32,6 +32,7 @@ import {
   CURATION_NOTE_MIN,
   CurationDraft,
   takeCurationDraft,
+  CURATION_DRAFT_EVENT,
 } from '../../../services/curationService';
 import { storeInCommunity } from '../../../utils/communityMembership';
 import { formatRupiah } from '../../../utils/formatters';
@@ -135,6 +136,20 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [communityId]);
+
+  // "Pakai usulan" dari panel Asisten Belanja saat tab ini sudah terbuka.
+  useEffect(() => {
+    if (!canCurate) return;
+    const onDraft = () => {
+      if (loading) return; // masih memuat: draf diambil oleh loadAll.
+      const draft = takeCurationDraft();
+      const p = draft ? products.find((x) => x.id === draft.productId) : undefined;
+      if (draft && p) openProduct(p, curations.get(p.id), draft);
+    };
+    window.addEventListener(CURATION_DRAFT_EVENT, onDraft);
+    return () => window.removeEventListener(CURATION_DRAFT_EVENT, onDraft);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canCurate, loading, products, curations]);
 
   const storesById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
   const statusOf = (productId: string): CurationViewStatus => curations.get(productId)?.status || 'pending';

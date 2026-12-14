@@ -52,6 +52,7 @@ import { AdminAnalyticsTab } from './tabs/AdminAnalyticsTab';
 import { AdminAgentTab } from './tabs/AdminAgentTab';
 import { AdminCurationTab } from './tabs/AdminCurationTab';
 import { AdminShoppingAssistantTab } from './tabs/AdminShoppingAssistantTab';
+import { ShoppingAssistantPanel } from './components/ShoppingAssistantPanel';
 import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
 import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
@@ -200,6 +201,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isAssistantPanelOpen, setIsAssistantPanelOpen] = useState(false);
+  const closeAssistantPanel = React.useCallback(() => setIsAssistantPanelOpen(false), []);
   const activeAdminName =
     loggedInUser?.name?.replace(/Kroomify/g, 'LapakQ') ||
     (isSubAdminUmum
@@ -1110,6 +1113,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           />
         </main>
       </div>
+
+      {/* MODUL KOMUNITAS: Asisten Belanja sebagai panel geser untuk kedua sub-admin */}
+      {(isSubAdminUmum || isSubAdminProduk) && activeTab !== 'shopping-assistant' && !isAssistantPanelOpen && (
+        <button
+          type="button"
+          onClick={() => setIsAssistantPanelOpen(true)}
+          className="fixed bottom-5 right-5 z-40 flex items-center gap-2 pl-3 pr-4 py-2.5 rounded-full bg-[#66000E] hover:bg-[#4d000a] text-white text-xs font-semibold shadow-lg cursor-pointer transition"
+          aria-label={isEn ? 'Open Shopping Assistant' : 'Buka Asisten Belanja'}
+        >
+          <Bot className="w-4 h-4" />
+          {isEn ? 'Shopping Assistant' : 'Asisten Belanja'}
+        </button>
+      )}
+      {(isSubAdminUmum || isSubAdminProduk) && (
+        <ShoppingAssistantPanel
+          open={isAssistantPanelOpen && activeTab !== 'shopping-assistant'}
+          onClose={closeAssistantPanel}
+          isEn={isEn}
+          language={isEn ? 'en' : 'id'}
+          canCurate={isSubAdminProduk && !isSubAdminUmum}
+          communityName={loggedInUser?.communityName}
+          onNavigate={selectTab}
+        />
+      )}
 
       {/* MODAL PENGATURAN PROFIL ADMIN */}
       <ProfileSettingsModal

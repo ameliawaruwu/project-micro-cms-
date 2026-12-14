@@ -207,6 +207,8 @@ export interface CurationDraft {
 }
 
 const DRAFT_KEY = 'lapakq_curation_draft';
+/** Event saat draf baru dibuat; tab Kurasi yang sedang terbuka langsung mengisinya. */
+export const CURATION_DRAFT_EVENT = 'lapakq:curation-draft';
 
 export function setCurationDraft(draft: CurationDraft): void {
   try {
@@ -214,6 +216,7 @@ export function setCurationDraft(draft: CurationDraft): void {
   } catch {
     // sessionStorage tidak tersedia: draf diabaikan.
   }
+  window.dispatchEvent(new Event(CURATION_DRAFT_EVENT));
 }
 
 export function takeCurationDraft(): CurationDraft | null {
