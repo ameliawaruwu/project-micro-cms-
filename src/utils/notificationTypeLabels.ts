@@ -33,6 +33,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<string, Label> = {
   withdrawal_new: { id: 'Pengajuan pencairan dana', en: 'Withdrawal requests' },
   community_invoice_paid: { id: 'Tagihan komunitas lunas', en: 'Community invoice paid' },
   approval_overdue: { id: 'Antrean melewati batas waktu (SLA)', en: 'Overdue approval items (SLA)' },
+  daily_report: { id: 'Laporan harian (07.00 WIB, in-app + email)', en: 'Daily report (07:00 WIB, in-app + email)' },
   anomaly_high: { id: 'Anomali tingkat tinggi', en: 'High-severity anomalies' },
 };
 

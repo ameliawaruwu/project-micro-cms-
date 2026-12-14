@@ -194,6 +194,16 @@ export const notificationText = (n: AppNotification, isEn: boolean): Text => {
         ? { title: 'Approval queue item is overdue', body: `${label} · ${str(d.subject)} has passed its ${str(d.sla_hours, '?')}-hour target.` }
         : { title: 'Antrean persetujuan melewati batas waktu', body: `${label} · ${str(d.subject)} melewati target ${str(d.sla_hours, '?')} jam.` };
     }
+    case 'daily_report':
+      return isEn
+        ? {
+            title: 'Daily governance report',
+            body: `Last 24 h: ${str(d.orders, '0')} orders, ${money(d.gmv)} paid GMV, ${str(d.anomalies_high, '0')} high-severity warnings, ${str(d.approvals, '0')} queue items (${str(d.overdue, '0')} overdue). Full report sent by email.`,
+          }
+        : {
+            title: 'Laporan harian tata kelola',
+            body: `24 jam terakhir: ${str(d.orders, '0')} pesanan, GMV lunas ${money(d.gmv)}, ${str(d.anomalies_high, '0')} peringatan tinggi, ${str(d.approvals, '0')} antrean (${str(d.overdue, '0')} terlambat). Laporan lengkap dikirim lewat email.`,
+          };
     case 'agent_proposal_new': {
       const t = PROPOSAL_LABELS[str(d.action_type, '')];
       const label = t ? (isEn ? t[1] : t[0]) : str(d.action_type);

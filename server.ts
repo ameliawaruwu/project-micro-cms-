@@ -23,6 +23,7 @@ import { createKroomoneyRouter, kroomoneyWebhookHandlers } from './backend/kroom
 import { fetchKroomoneyPaymentStatus, isKroomoneyConfigured } from './backend/kroomoneyClient';
 import { createGovernanceRouter } from './backend/governanceController';
 import { governanceAgentHandler } from './backend/governanceAgent';
+import { createAgentActionsRouter } from './backend/governanceActions';
 import { createNotificationRouter, startNotificationJobs } from './backend/notificationPush';
 
 dotenv.config();
@@ -904,6 +905,8 @@ app.post('/api/billing/confirm-payment', async (req, res) => {
 app.use('/api/notifications', createNotificationRouter());
 
 // Modul Pengelola: log audit, antrean persetujuan, analitik, anomali, agen AI.
+// Tindakan agen (konfirmasi draf) & laporan ringkasan: backend/governanceActions.ts.
+app.use('/api/governance', createAgentActionsRouter());
 app.use(
   '/api/governance',
   createGovernanceRouter(

@@ -180,6 +180,11 @@ export const AdminApprovalQueueTab: React.FC<Props> = ({ isEn, onShowToast, onNa
                     <p>
                       <span className="font-semibold">{isEn ? 'Agent rationale' : 'Alasan agen'}:</span> {i.data.rationale}
                     </p>
+                    {i.data.payload?.note && (
+                      <p>
+                        <span className="font-semibold">{isEn ? 'Decision note (seen by the merchant)' : 'Catatan keputusan (dilihat merchant)'}:</span> “{i.data.payload.note}”
+                      </p>
+                    )}
                     {i.data.payload?.message && (
                       <p>
                         <span className="font-semibold">{isEn ? 'Message to merchant' : 'Pesan ke merchant'}:</span> “{i.data.payload.message}”

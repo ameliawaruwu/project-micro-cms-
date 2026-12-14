@@ -1,4 +1,5 @@
 import { sessionHeaders } from './supabaseClient';
+import type { GovernanceReport } from '../utils/governanceReport';
 
 /** Modul Pengelola: log audit, antrean persetujuan, analitik, anomali, agen AI (/api/governance). */
 
@@ -44,6 +45,11 @@ export function governanceErrorText(err: unknown, isEn: boolean): string {
     agent_no_answer: ['Asisten tidak menghasilkan jawaban.', 'The assistant produced no answer.'],
     execution_error: ['Tindakan gagal dijalankan. Keputusan dicatat sebagai gagal.', 'The action failed. The decision was logged as failed.'],
     http_401: ['Sesi login berakhir. Silakan masuk kembali.', 'Your session expired. Please sign in again.'],
+    action_expired: ['Draf sudah kedaluwarsa (15 menit). Minta agen menyiapkannya lagi.', 'The draft expired (15 minutes). Ask the agent to prepare it again.'],
+    merchant_has_no_email: ['Merchant tidak punya alamat email.', 'The merchant has no email address.'],
+    mailer_not_configured: ['Email server (SMTP) belum dikonfigurasi.', 'The email server (SMTP) is not configured.'],
+    email_failed: ['Email gagal dikirim. Coba lagi nanti.', 'The email could not be sent. Please try later.'],
+    no_email: ['Akun Anda tidak punya alamat email.', 'Your account has no email address.'],
   };
   const hit = map[code];
   if (hit) return isEn ? hit[1] : hit[0];
@@ -192,6 +198,25 @@ export interface AgentMessage {
   text: string;
   toolCalls?: { name: string; args: Record<string, unknown>; ok: boolean }[];
   proposals?: { id: string; actionType: string; storeId: string | null; storeName: string | null; ticketId: string | null }[];
+  actions?: AgentDirectAction[];
+  reports?: { days: number }[];
+}
+
+/** Draf tindakan ringan dari agen; dijalankan setelah super admin menekan "Jalankan". */
+export interface AgentDirectAction {
+  token: string;
+  preview: {
+    kind: 'message_merchant' | 'reply_ticket';
+    storeId: string | null;
+    storeName: string | null;
+    ticketId: string | null;
+    ticketNumber: string | null;
+    channel: 'in_app' | 'email' | 'both' | null;
+    subject: string | null;
+    message: string;
+  };
+  /** Diisi panel setelah dikonfirmasi/dibatalkan. */
+  state?: 'done' | 'cancelled' | 'failed';
 }
 
 export const governanceService = {
@@ -217,7 +242,26 @@ export const governanceService = {
     return call(`/anomalies?idleDays=${idleDays}`);
   },
 
-  async chat(messages: AgentMessage[], language: 'id' | 'en'): Promise<{ reply: string; toolCalls: AgentMessage['toolCalls']; proposals: AgentMessage['proposals']; model: string }> {
+  async confirmAction(token: string): Promise<{ status: string; emailed?: boolean; notified?: boolean }> {
+    return call(`/agent/actions/${encodeURIComponent(token)}/confirm`, { method: 'POST', body: {} });
+  },
+
+  async cancelAction(token: string): Promise<void> {
+    await call(`/agent/actions/${encodeURIComponent(token)}/cancel`, { method: 'POST', body: {} });
+  },
+
+  async getReport(days: number): Promise<GovernanceReport> {
+    return (await call<{ report: GovernanceReport }>(`/report?days=${days}`)).report;
+  },
+
+  async emailReport(days: number, language: 'id' | 'en'): Promise<void> {
+    await call('/report/email', { method: 'POST', body: { days, language } });
+  },
+
+  async chat(
+    messages: AgentMessage[],
+    language: 'id' | 'en'
+  ): Promise<{ reply: string; toolCalls: AgentMessage['toolCalls']; proposals: AgentMessage['proposals']; actions: AgentDirectAction[]; reports: { days: number }[]; model: string }> {
     return call('/agent/chat', {
       method: 'POST',
       body: { language, messages: messages.map((m) => ({ role: m.role, text: m.text })) },

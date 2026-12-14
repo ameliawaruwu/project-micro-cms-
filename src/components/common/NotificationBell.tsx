@@ -12,6 +12,7 @@ import {
   X,
   Settings,
   BellRing,
+  FileText,
 } from 'lucide-react';
 import { SupportAgentIcon } from './icons/SupportAgentIcon';
 import { notificationService, AppNotification } from '../../services/notificationService';
@@ -29,6 +30,7 @@ const POLL_MS = 45_000;
 const PUSH_PROMPT_KEY = 'lapakq_push_prompt_dismissed';
 
 const iconFor = (type: string) => {
+  if (type === 'daily_report') return FileText;
   if (type.startsWith('order_paid') || type.startsWith('withdrawal')) return Wallet;
   if (type.startsWith('order')) return ShoppingBag;
   if (type.startsWith('product') || type.startsWith('stock')) return Package;

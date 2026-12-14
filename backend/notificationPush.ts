@@ -17,6 +17,7 @@ import webpush from 'web-push';
 import { pool } from './publicApiController';
 import { requireSession, SessionUser } from './sessionAuth';
 import { getAnomalies, hitLimit, listApprovals, GovScope } from './governanceController';
+import { buildGovernanceReport, emailReportToUser } from './governanceActions';
 import { notificationText } from '../src/utils/notificationText';
 import { notificationLinkPath } from '../src/utils/appRoutes';
 import type { AppNotification } from '../src/services/notificationService';
@@ -47,7 +48,7 @@ const PRODUK_ROLES = new Set(['community_admin', 'sub_admin_produk']);
 const TYPES_BY_GROUP = {
   admin: [
     'user_new', 'ticket_new', 'domain_request_new', 'domain_payment_proof', 'withdrawal_new',
-    'community_invoice_paid', 'agent_proposal_new', 'approval_overdue', 'anomaly_high',
+    'community_invoice_paid', 'agent_proposal_new', 'approval_overdue', 'anomaly_high', 'daily_report',
   ],
   lead: [
     'community_order_paid', 'community_ticket_new', 'community_anomaly', 'agent_proposal_new',
@@ -301,6 +302,49 @@ async function jobAnomalies() {
   }
 }
 
+/**
+ * Laporan harian super admin (mulai pukul 07.00 WIB, sekali per hari per admin):
+ * notifikasi in-app/push berisi angka utama + email laporan lengkap 24 jam terakhir.
+ * Dimatikan per pengguna lewat pengaturan notifikasi (jenis "daily_report").
+ */
+const DAILY_REPORT_HOUR_WIB = 7;
+
+async function jobDailyReport() {
+  const wib = new Date(Date.now() + 7 * 3_600_000);
+  if (wib.getUTCHours() < DAILY_REPORT_HOUR_WIB) return;
+  const date = wib.toISOString().slice(0, 10);
+  const admins = await pool.query(
+    `SELECT u.id,
+            coalesce(np.muted_types, '{}') AS muted,
+            (SELECT ps.language FROM public.push_subscriptions ps WHERE ps.user_id = u.id ORDER BY ps.created_at DESC LIMIT 1) AS lang
+       FROM public.users u
+       LEFT JOIN public.notification_preferences np ON np.user_id = u.id
+      WHERE u.role = 'admin'`
+  );
+  let report: Awaited<ReturnType<typeof buildGovernanceReport>> | null = null;
+  for (const a of admins.rows) {
+    if ((a.muted as string[]).includes('daily_report')) continue;
+    if (!(await markOnce(`daily_report:${a.id}:${date}`))) continue;
+    report = report || (await buildGovernanceReport(SYSTEM_SCOPE, 1));
+    const data = {
+      date,
+      gmv: report.summary.gmv,
+      orders: report.summary.orders,
+      anomalies_high: report.anomalies.high,
+      approvals: report.approvals.total,
+      overdue: report.approvals.overdue,
+    };
+    await notifyUser(a.id, 'daily_report', 'Laporan harian tata kelola',
+      `${data.orders} pesanan, ${data.anomalies_high} anomali tinggi, ${data.approvals} antrean (${data.overdue} terlambat).`,
+      'overview', null, data);
+    try {
+      await emailReportToUser(a.id, report, a.lang === 'en');
+    } catch (err: any) {
+      console.error('[notif-job] email laporan harian gagal:', err?.code || err?.message);
+    }
+  }
+}
+
 let jobsBusy = false;
 
 async function runScheduledJobs() {
@@ -310,6 +354,7 @@ async function runScheduledJobs() {
     ['subscription', jobSubscriptionExpiring],
     ['overdue', jobApprovalOverdue],
     ['anomalies', jobAnomalies],
+    ['daily_report', jobDailyReport],
   ] as const) {
     try {
       await job();
