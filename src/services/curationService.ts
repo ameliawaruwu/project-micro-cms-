@@ -1,0 +1,196 @@
+import { supabase } from './supabaseClient';
+
+/**
+ * Kurasi Produk Komunitas (Modul Komunitas).
+ *
+ * Sub-Admin Produk menilai produk toko binaan komunitasnya; Sub-Admin Utama hanya membaca.
+ * Penilaian bersifat rekomendasi tingkat komunitas, tidak mengubah tabel `products`.
+ * Tulis HANYA lewat RPC `curate_community_product` / `reset_community_product_curation`
+ * (validasi peran, komunitas & input ada di database, lihat
+ * supabase/migrations/20261214_community_product_curation.sql). Baca dibatasi RLS ke
+ * komunitas milik user sesi.
+ */
+
+export type CurationStatus = 'recommended' | 'needs_improvement' | 'not_recommended';
+
+/** Status tampilan: produk tanpa baris penilaian = `pending` (belum dinilai). */
+export type CurationViewStatus = CurationStatus | 'pending';
+
+export interface ProductCuration {
+  communityId: string;
+  productId: string;
+  status: CurationStatus;
+  note?: string;
+  isFeatured: boolean;
+  curatedBy?: string;
+  curatedAt: string;
+}
+
+export interface CurationHistoryEntry {
+  id: number;
+  productId: string;
+  status: CurationStatus | 'reset';
+  note?: string;
+  isFeatured: boolean;
+  curatedBy?: string;
+  createdAt: string;
+}
+
+export type CurationErrorCode =
+  | 'not_logged_in'
+  | 'forbidden'
+  | 'no_community'
+  | 'product_not_found'
+  | 'not_in_community'
+  | 'invalid_status'
+  | 'note_required'
+  | 'note_too_long'
+  | 'featured_requires_recommended'
+  | 'not_curated'
+  | 'unknown';
+
+export const CURATION_NOTE_MAX = 500;
+export const CURATION_NOTE_MIN = 5;
+
+export class CurationError extends Error {
+  code: CurationErrorCode;
+  constructor(code: CurationErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+const KNOWN_CODES: CurationErrorCode[] = [
+  'not_logged_in',
+  'forbidden',
+  'no_community',
+  'product_not_found',
+  'not_in_community',
+  'invalid_status',
+  'note_required',
+  'note_too_long',
+  'featured_requires_recommended',
+  'not_curated',
+];
+
+const toCode = (raw: unknown): CurationErrorCode =>
+  KNOWN_CODES.includes(raw as CurationErrorCode) ? (raw as CurationErrorCode) : 'unknown';
+
+/** Pesan dua bahasa untuk kode penolakan dari database. */
+export const curationErrorText = (code: CurationErrorCode, isEn: boolean): string => {
+  switch (code) {
+    case 'not_logged_in':
+      return isEn ? 'Your session has ended. Please sign in again.' : 'Sesi Anda berakhir. Silakan masuk kembali.';
+    case 'forbidden':
+      return isEn ? 'Only the Product Admin can curate products.' : 'Hanya Admin Produk yang dapat mengurasi produk.';
+    case 'no_community':
+      return isEn ? 'Your account is not linked to a community.' : 'Akun Anda belum terhubung ke komunitas.';
+    case 'product_not_found':
+      return isEn ? 'Product not found. It may have been deleted.' : 'Produk tidak ditemukan. Mungkin sudah dihapus.';
+    case 'not_in_community':
+      return isEn ? 'This product does not belong to a store in your community.' : 'Produk ini bukan milik toko binaan komunitas Anda.';
+    case 'invalid_status':
+      return isEn ? 'Choose a curation result.' : 'Pilih hasil kurasi.';
+    case 'note_required':
+      return isEn
+        ? `Add a note of at least ${CURATION_NOTE_MIN} characters explaining your assessment.`
+        : `Tambahkan catatan minimal ${CURATION_NOTE_MIN} karakter yang menjelaskan penilaian Anda.`;
+    case 'note_too_long':
+      return isEn ? `Note is too long (max ${CURATION_NOTE_MAX} characters).` : `Catatan terlalu panjang (maks. ${CURATION_NOTE_MAX} karakter).`;
+    case 'featured_requires_recommended':
+      return isEn ? 'Only recommended products can be featured.' : 'Hanya produk yang direkomendasikan yang bisa dijadikan unggulan.';
+    case 'not_curated':
+      return isEn ? 'This product has not been assessed yet.' : 'Produk ini belum dinilai.';
+    default:
+      return isEn ? 'Failed to save curation. Please try again.' : 'Gagal menyimpan kurasi. Silakan coba lagi.';
+  }
+};
+
+/** Label dua bahasa untuk status kurasi. */
+export const curationStatusLabel = (status: CurationViewStatus | 'reset', isEn: boolean): string => {
+  switch (status) {
+    case 'recommended':
+      return isEn ? 'Recommended' : 'Direkomendasikan';
+    case 'needs_improvement':
+      return isEn ? 'Needs improvement' : 'Perlu perbaikan';
+    case 'not_recommended':
+      return isEn ? 'Not recommended' : 'Tidak direkomendasikan';
+    case 'reset':
+      return isEn ? 'Assessment cleared' : 'Penilaian dibatalkan';
+    default:
+      return isEn ? 'Not assessed' : 'Belum dinilai';
+  }
+};
+
+const mapCuration = (r: any): ProductCuration => ({
+  communityId: String(r.community_id),
+  productId: String(r.product_id),
+  status: r.status as CurationStatus,
+  note: r.note || undefined,
+  isFeatured: !!r.is_featured,
+  curatedBy: r.curated_by || undefined,
+  curatedAt: r.curated_at,
+});
+
+const mapHistory = (r: any): CurationHistoryEntry => ({
+  id: Number(r.id),
+  productId: String(r.product_id),
+  status: r.status,
+  note: r.note || undefined,
+  isFeatured: !!r.is_featured,
+  curatedBy: r.curated_by || undefined,
+  createdAt: r.created_at,
+});
+
+class CurationService {
+  /** Semua penilaian di komunitas user sesi (RLS membatasi ke komunitasnya). */
+  async listCurations(): Promise<ProductCuration[]> {
+    const { data, error } = await supabase
+      .from('community_product_curations')
+      .select('*')
+      .order('curated_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map(mapCuration);
+  }
+
+  /** Riwayat keputusan kurasi satu produk (terbaru dulu). */
+  async getHistory(productId: string, limit = 20): Promise<CurationHistoryEntry[]> {
+    const { data, error } = await supabase
+      .from('community_product_curation_history')
+      .select('*')
+      .eq('product_id', productId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw error;
+    return (data || []).map(mapHistory);
+  }
+
+  /** Simpan penilaian. Melempar CurationError dengan kode dari database bila ditolak. */
+  async curate(input: {
+    productId: string;
+    status: CurationStatus;
+    note?: string;
+    isFeatured?: boolean;
+  }): Promise<ProductCuration> {
+    const { data, error } = await supabase.rpc('curate_community_product', {
+      p_product_id: input.productId,
+      p_status: input.status,
+      p_note: input.note?.trim() || null,
+      p_featured: !!input.isFeatured && input.status === 'recommended',
+    });
+    if (error) throw new CurationError('unknown');
+    if (!data?.success) throw new CurationError(toCode(data?.code));
+    return mapCuration(data.curation);
+  }
+
+  /** Batalkan penilaian; produk kembali "belum dinilai". */
+  async reset(productId: string): Promise<void> {
+    const { data, error } = await supabase.rpc('reset_community_product_curation', {
+      p_product_id: productId,
+    });
+    if (error) throw new CurationError('unknown');
+    if (!data?.success) throw new CurationError(toCode(data?.code));
+  }
+}
+
+export const curationService = new CurationService();
