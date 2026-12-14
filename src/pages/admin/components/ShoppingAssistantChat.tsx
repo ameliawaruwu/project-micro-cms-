@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Send, Loader2, Database, User as UserIcon, ShoppingBag, BadgeCheck, Package, Star } from 'lucide-react';
+import { Bot, Send, Loader2, Database, User as UserIcon, ShoppingBag, BadgeCheck, Package, Star, ShieldCheck } from 'lucide-react';
 import {
   communityAssistantService,
   assistantErrorText,
   assistantToolLabel,
+  maskedNoteText,
   AssistantMessage,
 } from '../../../services/communityAssistantService';
 import { curationStatusLabel, setCurationDraft } from '../../../services/curationService';
@@ -103,10 +104,18 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
     setBusy(true);
     try {
       const res = await communityAssistantService.chat(next, language);
-      setMessages((m) => [
-        ...m,
-        { role: 'assistant', text: res.reply, toolCalls: res.toolCalls, proposals: res.proposals, recommendations: res.recommendations },
-      ]);
+      setMessages((m) => {
+        // Data pribadi disamarkan server: ganti juga di riwayat lokal agar tidak tersimpan/terkirim ulang.
+        const updated = [...m];
+        const last = updated.length - 1;
+        if (res.maskedQuestion && res.masked && last >= 0 && updated[last].role === 'user') {
+          updated[last] = { ...updated[last], text: res.maskedQuestion, masked: res.masked };
+        }
+        return [
+          ...updated,
+          { role: 'assistant', text: res.reply, toolCalls: res.toolCalls, proposals: res.proposals, recommendations: res.recommendations },
+        ];
+      });
     } catch (err) {
       setMessages((m) => [...m, { role: 'assistant', text: `⚠️ ${assistantErrorText(err, isEn)}` }]);
     } finally {
@@ -165,6 +174,12 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
               }`}
             >
               {m.role === 'user' ? <p className="whitespace-pre-wrap">{m.text}</p> : <RichText text={m.text} />}
+              {m.role === 'user' && m.masked && (
+                <p className="mt-1.5 pt-1.5 border-t border-white/20 text-[10px] text-white/80 flex items-start gap-1">
+                  <ShieldCheck className="w-3 h-3 shrink-0 mt-px" />
+                  {maskedNoteText(m.masked, isEn)}
+                </p>
+              )}
 
               {/* Daftar rekomendasi: data dari database, bukan teks AI */}
               {m.recommendations && m.recommendations.length > 0 && (

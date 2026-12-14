@@ -34,9 +34,19 @@ export interface AssistantRecommendation {
   total: number;
 }
 
+/** Jumlah data pribadi yang disamarkan server dari pertanyaan terakhir. */
+export interface AssistantMaskCounts {
+  email: number;
+  phone: number;
+  nik: number;
+  account: number;
+}
+
 export interface AssistantMessage {
   role: 'user' | 'assistant';
   text: string;
+  /** Pesan pengguna yang data pribadinya disamarkan sebelum dikirim ke AI. */
+  masked?: AssistantMaskCounts;
   toolCalls?: { name: string; ok: boolean }[];
   proposals?: AssistantProposal[];
   recommendations?: AssistantRecommendation[];
@@ -65,6 +75,19 @@ export function assistantErrorText(err: unknown, isEn: boolean): string {
   return isEn ? 'Request failed. Please try again.' : 'Permintaan gagal. Silakan coba lagi.';
 }
 
+/** Keterangan dua bahasa untuk data pribadi yang disamarkan. */
+export function maskedNoteText(c: AssistantMaskCounts, isEn: boolean): string {
+  const parts: string[] = [];
+  if (c.email) parts.push(isEn ? 'email' : 'email');
+  if (c.phone) parts.push(isEn ? 'phone number' : 'nomor HP');
+  if (c.nik) parts.push(isEn ? 'ID number (NIK)' : 'NIK');
+  if (c.account) parts.push(isEn ? 'account/card number' : 'nomor rekening/kartu');
+  const list = parts.join(', ');
+  return isEn
+    ? `Personal data (${list}) was hidden before being sent to the AI. The assistant does not need personal data.`
+    : `Data pribadi (${list}) disamarkan sebelum dikirim ke AI. Asisten tidak memerlukan data pribadi.`;
+}
+
 /** Label dua bahasa untuk nama tool (sumber data) yang dipakai agen. */
 export function assistantToolLabel(name: string, isEn: boolean): string {
   const map: Record<string, [string, string]> = {
@@ -89,6 +112,8 @@ export const communityAssistantService = {
     toolCalls: AssistantMessage['toolCalls'];
     proposals: AssistantProposal[];
     recommendations: AssistantRecommendation[];
+    maskedQuestion?: string;
+    masked?: AssistantMaskCounts;
   }> {
     const res = await fetch('/api/community/assistant/chat', {
       method: 'POST',
@@ -109,6 +134,8 @@ export const communityAssistantService = {
       toolCalls: Array.isArray(json.toolCalls) ? json.toolCalls : [],
       proposals: Array.isArray(json.proposals) ? json.proposals : [],
       recommendations: Array.isArray(json.recommendations) ? json.recommendations : [],
+      maskedQuestion: typeof json.maskedQuestion === 'string' ? json.maskedQuestion : undefined,
+      masked: json.masked && typeof json.masked === 'object' ? json.masked : undefined,
     };
   },
 };
