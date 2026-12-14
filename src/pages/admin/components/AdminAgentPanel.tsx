@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Send, Loader2, Database, ClipboardCheck, User as UserIcon, Trash2, ShieldCheck } from 'lucide-react';
+import { Bot, Send, Loader2, Database, ClipboardCheck, User as UserIcon, Trash2, ShieldCheck, X } from 'lucide-react';
 import { governanceService, governanceErrorText, AgentMessage } from '../../../services/governanceService';
 import { AdminTab } from '../types';
 import { PROPOSAL_LABELS, toolLabel } from '../governanceText';
@@ -9,6 +9,7 @@ interface Props {
   language: 'id' | 'en';
   isSubAdmin: boolean;
   onNavigate: (tab: AdminTab) => void;
+  onClose: () => void;
 }
 
 const STORAGE_KEY = 'lapakq_gov_agent_chat';
@@ -38,7 +39,8 @@ const RichText: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const AdminAgentTab: React.FC<Props> = ({ isEn, language, isSubAdmin, onNavigate }) => {
+/** Asisten AI Pengelola sebagai panel kanan (bisa dibuka/ditutup dari header admin). */
+export const AdminAgentPanel: React.FC<Props> = ({ isEn, language, isSubAdmin, onNavigate, onClose }) => {
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -85,40 +87,51 @@ export const AdminAgentTab: React.FC<Props> = ({ isEn, language, isSubAdmin, onN
   };
 
   return (
-    <div className="space-y-4 flex flex-col">
-      <div className="pb-3 border-b border-[#E5E0DD] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] tracking-tight flex items-center gap-2.5">
-            <Bot className="w-5 h-5 text-[#66000E]" />
+    <div className="flex flex-col h-full min-h-0 font-poppins">
+      <div className="shrink-0 px-4 py-3 border-b border-gray-200 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-[#1F1F1F] flex items-center gap-2">
+            <Bot className="w-4 h-4 text-[#66000E]" />
             <span>{isEn ? 'AI Governance Assistant' : 'Asisten AI Pengelola'}</span>
-          </h1>
-          <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3" />
+          </h2>
+          <p className="text-[10px] text-gray-500 mt-0.5 flex items-start gap-1 leading-snug">
+            <ShieldCheck className="w-3 h-3 shrink-0 mt-px" />
             {isEn
-              ? 'The agent reads data through role-filtered tools and can only propose actions; you approve them in the Approval Queue.'
-              : 'Agen membaca data lewat tools yang difilter sesuai peran dan hanya bisa mengusulkan tindakan; Anda yang menyetujuinya di Antrean Persetujuan.'}
+              ? 'Reads role-filtered data and can only propose actions; you approve them in the Approval Queue.'
+              : 'Membaca data sesuai peran dan hanya bisa mengusulkan tindakan; Anda yang menyetujui di Antrean Persetujuan.'}
           </p>
         </div>
-        {messages.length > 0 && (
+        <div className="flex items-center gap-1 shrink-0">
+          {messages.length > 0 && (
+            <button
+              onClick={() => setMessages([])}
+              className="p-1.5 rounded-lg text-gray-500 hover:text-[#66000E] hover:bg-gray-50 cursor-pointer"
+              aria-label={isEn ? 'Clear chat' : 'Hapus percakapan'}
+              title={isEn ? 'Clear chat' : 'Hapus percakapan'}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
-            onClick={() => setMessages([])}
-            className="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-gray-500 hover:text-[#66000E] hover:bg-gray-50 cursor-pointer"
+            aria-label={isEn ? 'Close AI Assistant' : 'Tutup Asisten AI'}
+            title={isEn ? 'Close AI Assistant' : 'Tutup Asisten AI'}
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            {isEn ? 'Clear chat' : 'Hapus percakapan'}
+            <X className="w-4 h-4" />
           </button>
-        )}
+        </div>
       </div>
 
-      <div className="bg-white rounded-lg border border-gray-200 shadow-xs flex flex-col min-h-[420px]">
-        <div className="flex-1 p-4 space-y-4 overflow-y-auto max-h-[60vh]">
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 p-4 space-y-4 overflow-y-auto">
           {messages.length === 0 && (
             <div className="text-center py-8 space-y-3">
               <Bot className="w-8 h-8 text-[#66000E] mx-auto" />
               <p className="text-sm text-gray-600">{isEn ? 'Ask about the ecosystem. Try:' : 'Tanyakan kondisi ekosistem. Coba:'}</p>
-              <div className="flex flex-col items-center gap-2">
+              <div className="flex flex-col items-stretch gap-2">
                 {suggestions.map((s) => (
-                  <button key={s} onClick={() => send(s)} className="text-xs px-3 py-1.5 rounded-full border border-gray-200 hover:bg-gray-50 text-gray-700 cursor-pointer">
+                  <button key={s} onClick={() => send(s)} className="text-xs px-3 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 cursor-pointer text-left">
                     {s}
                   </button>
                 ))}
@@ -189,7 +202,7 @@ export const AdminAgentTab: React.FC<Props> = ({ isEn, language, isSubAdmin, onN
             e.preventDefault();
             send(input);
           }}
-          className="border-t border-gray-100 p-3 flex gap-2"
+          className="shrink-0 border-t border-gray-100 p-3 flex gap-2"
         >
           <textarea
             value={input}

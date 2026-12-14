@@ -14,8 +14,6 @@ import {
   UserCog,
   ClipboardCheck,
   History,
-  BarChart3,
-  Bot,
 } from 'lucide-react';
 import { SupportAgentIcon } from '../../components/common/icons/SupportAgentIcon';
 import { Store, WithdrawalRequest, AdminPlatformStats, Order, BillingPlan, BillingSubscription, User } from '../../types';
@@ -48,8 +46,7 @@ import { AdminCommunityMembersTab } from './tabs/AdminCommunityMembersTab';
 import { AdminApprovalQueueTab } from './tabs/AdminApprovalQueueTab';
 import { AdminAuditLogTab } from './tabs/AdminAuditLogTab';
 import { AdminAnalyticsTab } from './tabs/AdminAnalyticsTab';
-import { AdminAgentTab } from './tabs/AdminAgentTab';
-import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
+import { AdminAgentPanel } from './components/AdminAgentPanel';
 import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
 import { ticketService } from '../../services/ticketService';
@@ -115,6 +112,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setDetailStoreId(null);
     setActiveTab(tab);
   }, []);
+  // Asisten AI: panel kanan yang bisa dibuka/ditutup di semua halaman admin.
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(() => {
+    try {
+      return initialRoute?.tab === 'ai-assistant' || localStorage.getItem('lapakq_gov_agent_open') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('lapakq_gov_agent_open', assistantOpen ? '1' : '0');
+    } catch {}
+  }, [assistantOpen]);
   const openStoreDetail = React.useCallback((storeId: string) => {
     setActiveTab('stores');
     setDetailStoreId(storeId);
@@ -161,7 +171,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // - Sub Admin Produk: Dashboard, Data Toko Binaan (lihat saja), Produk (tambah & nonaktifkan), Anggota Komunitas (lihat saja)
   useEffect(() => {
     // Modul Pengelola: Sub-Admin Utama memakai semua menu tata kelola; Sub-Admin Produk tanpa Antrean.
-    const governanceTabs: AdminTab[] = ['approvals', 'audit-log', 'analytics', 'ai-assistant'];
+    // Analitik kini bagian dari Dashboard; Asisten AI menjadi panel kanan (URL lama tetap dikenali).
+    if (activeTab === 'analytics' || activeTab === 'ai-assistant') {
+      if (activeTab === 'ai-assistant') setAssistantOpen(true);
+      setActiveTab('overview');
+      return;
+    }
+    const governanceTabs: AdminTab[] = ['approvals', 'audit-log'];
     const isGovernanceTab = governanceTabs.includes(activeTab);
     if (isSubAdminUmum) {
       if (activeTab !== 'overview' && activeTab !== 'stores' && activeTab !== 'communities' && activeTab !== 'my-tickets' && activeTab !== 'community-members' && !isGovernanceTab) {
@@ -662,11 +678,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
           id: 'approvals',
           label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
           icon: ClipboardCheck,
@@ -676,11 +687,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           id: 'audit-log',
           label: language === 'en' ? 'Audit Log' : 'Log Audit',
           icon: History,
-        },
-        {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
-          icon: Bot,
         },
         {
           id: 'my-tickets',
@@ -712,19 +718,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
           id: 'audit-log',
           label: language === 'en' ? 'Audit Log' : 'Log Audit',
           icon: History,
-        },
-        {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
-          icon: Bot,
         },
         {
           id: 'my-tickets',
@@ -761,11 +757,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: Users,
         },
         {
-          id: 'analytics',
-          label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem',
-          icon: BarChart3,
-        },
-        {
           id: 'approvals',
           label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
           icon: ClipboardCheck,
@@ -777,11 +768,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           icon: History,
         },
         {
-          id: 'ai-assistant',
-          label: language === 'en' ? 'AI Assistant' : 'Asisten AI',
-          icon: Bot,
-        },
-        {
           id: 'my-tickets',
           label: language === 'en' ? 'Support Tickets' : 'Tiket Bantuan',
           icon: SupportAgentIcon,
@@ -789,7 +775,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       ]
     : [
         { id: 'overview', label: language === 'en' ? 'Dashboard' : 'Dashboard', icon: LayoutDashboard },
-        { id: 'analytics', label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem', icon: BarChart3 },
         {
           id: 'approvals',
           label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
@@ -831,7 +816,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         },
         { id: 'transactions', label: language === 'en' ? 'Transaction Logs' : 'Log Transaksi', icon: Receipt },
         { id: 'audit-log', label: language === 'en' ? 'Audit Log' : 'Log Audit', icon: History },
-        { id: 'ai-assistant', label: language === 'en' ? 'AI Assistant' : 'Asisten AI', icon: Bot },
         { id: 'settings', label: language === 'en' ? 'System Settings' : 'Pengaturan Sistem', icon: SettingsIcon },
       ];
 
@@ -870,14 +854,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           activeAdminEmail={activeAdminEmail}
           activeAdminAvatar={activeAdminAvatar}
           onOpenProfile={() => setIsProfileModalOpen(true)}
+          assistantOpen={assistantOpen}
+          onToggleAssistant={() => setAssistantOpen((v) => !v)}
           onNotificationNavigate={(link) => {
+            if (link === 'analytics') return selectTab('overview');
             const target = navItems.find((item) => item.id === link);
             if (target) selectTab(target.id);
           }}
         />
 
         {/* Dynamic Content (Scrollable) */}
-        <main className="flex-1 flex flex-col *:shrink-0 overflow-y-auto p-4 sm:p-6 space-y-4 w-full">
+        <div className="flex-1 flex min-h-0">
+        <main className="flex-1 min-w-0 flex flex-col *:shrink-0 overflow-y-auto p-4 sm:p-6 space-y-4 w-full">
           {activeTab === 'overview' && (
             <AdminOverviewTab
               stats={isSubAdmin ? activeStatsForAdmin : stats}
@@ -895,11 +883,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {activeTab === 'overview' && (
-            <GovernanceAnomalyPanel isEn={isEn} limit={5} onOpenAll={() => selectTab('analytics')} />
-          )}
-
-          {activeTab === 'analytics' && (
-            <AdminAnalyticsTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
+            <AdminAnalyticsTab embedded isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
           )}
 
           {activeTab === 'approvals' && !(isSubAdminProduk && !isSubAdminUmum) && (
@@ -917,10 +901,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {activeTab === 'audit-log' && (
             <AdminAuditLogTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
-          )}
-
-          {activeTab === 'ai-assistant' && (
-            <AdminAgentTab isEn={isEn} language={isEn ? 'en' : 'id'} isSubAdmin={isSubAdmin} onNavigate={selectTab} />
           )}
 
           {activeTab === 'products' && (
@@ -1119,6 +1099,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }
           />
         </main>
+
+        {assistantOpen && (
+          <aside
+            className="fixed inset-0 z-40 bg-white flex flex-col sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[400px] sm:shadow-2xl sm:border-l sm:border-gray-200 lg:static lg:z-auto lg:shadow-none lg:w-[380px] xl:w-[420px] shrink-0"
+            aria-label={isEn ? 'AI Assistant' : 'Asisten AI'}
+          >
+            <AdminAgentPanel
+              isEn={isEn}
+              language={isEn ? 'en' : 'id'}
+              isSubAdmin={isSubAdmin}
+              onNavigate={selectTab}
+              onClose={() => setAssistantOpen(false)}
+            />
+          </aside>
+        )}
+        </div>
       </div>
 
       {/* MODAL PENGATURAN PROFIL ADMIN */}
