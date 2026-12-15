@@ -90,7 +90,7 @@ export const NotificationSettingsModal: React.FC<Props> = ({ open, onClose }) =>
     setMessage(null);
     try {
       if (device === 'on') {
-        await pushService.disable();
+        await pushService.turnOff();
       } else {
         if (!settings.push.enabled || !settings.push.publicKey) throw new PushError('push_not_configured');
         await pushService.enable(settings.push.publicKey, lang);

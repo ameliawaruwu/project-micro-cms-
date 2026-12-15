@@ -11,7 +11,6 @@ import {
   CheckCheck,
   X,
   Settings,
-  BellRing,
   FileText,
 } from 'lucide-react';
 import { SupportAgentIcon } from './icons/SupportAgentIcon';
@@ -27,7 +26,6 @@ interface NotificationBellProps {
 }
 
 const POLL_MS = 45_000;
-const PUSH_PROMPT_KEY = 'lapakq_push_prompt_dismissed';
 
 const iconFor = (type: string) => {
   if (type === 'daily_report') return FileText;
@@ -61,7 +59,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
   const { isEn, language } = useLanguage();
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [showPushPrompt, setShowPushPrompt] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -96,34 +93,34 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
   }, [refresh]);
 
-  // Sinkronkan bahasa & pemilik perangkat yang sudah aktif; tawarkan aktivasi bila belum.
+  // Push aktif otomatis setelah login: perangkat didaftarkan tanpa langkah manual.
+  // Bila browser mewajibkan ketukan pengguna untuk dialog izin, dialog diminta pada
+  // ketukan/tombol pertama di halaman. Pengguna tetap bisa mematikannya di pengaturan.
   useEffect(() => {
     let alive = true;
-    pushService.sync(language === 'en' ? 'en' : 'id');
-    pushService.deviceState().then((state) => {
-      if (!alive) return;
-      const dismissed = (() => {
-        try {
-          return localStorage.getItem(PUSH_PROMPT_KEY) === '1';
-        } catch {
-          return false;
-        }
-      })();
-      setShowPushPrompt(state === 'off' && !dismissed);
+    let cleanup = () => {};
+    const lang = language === 'en' ? 'en' : 'id';
+    pushService.autoEnable(lang).then((result) => {
+      if (!alive || result !== 'needs_gesture') return;
+      const onGesture = () => {
+        cleanup();
+        // Dialog izin dipanggil langsung di dalam ketukan (syarat Firefox/Safari).
+        Notification.requestPermission()
+          .then((p) => (p === 'granted' ? pushService.autoEnable(lang) : undefined))
+          .catch(() => undefined);
+      };
+      window.addEventListener('pointerdown', onGesture, { once: true });
+      window.addEventListener('keydown', onGesture, { once: true });
+      cleanup = () => {
+        window.removeEventListener('pointerdown', onGesture);
+        window.removeEventListener('keydown', onGesture);
+      };
     });
     return () => {
       alive = false;
+      cleanup();
     };
-  }, [language, settingsOpen]);
-
-  const dismissPushPrompt = () => {
-    setShowPushPrompt(false);
-    try {
-      localStorage.setItem(PUSH_PROMPT_KEY, '1');
-    } catch {
-      /* abaikan */
-    }
-  };
+  }, [language]);
 
   useEffect(() => {
     if (!open) return;
@@ -225,37 +222,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
               </button>
             </div>
           </div>
-
-          {showPushPrompt && (
-            <div className="flex items-start gap-2 px-3.5 py-2.5 border-b border-[#E5E0DD] bg-[#FAF7F7]">
-              <BellRing className="w-3.5 h-3.5 text-[#66000E] mt-0.5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] leading-snug text-[#241A1A]">
-                  {isEn
-                    ? 'Turn on browser notifications so you never miss an update, even when this tab is closed.'
-                    : 'Aktifkan notifikasi browser agar tidak ketinggalan pembaruan, walau tab ini ditutup.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    setSettingsOpen(true);
-                  }}
-                  className="mt-1 text-[10px] font-semibold text-[#66000E] hover:underline cursor-pointer"
-                >
-                  {isEn ? 'Turn on' : 'Aktifkan'}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={dismissPushPrompt}
-                className="p-0.5 rounded text-[#A39C9A] hover:text-[#66000E] cursor-pointer"
-                aria-label={isEn ? 'Dismiss' : 'Tutup'}
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          )}
 
           <div className="max-h-[min(24rem,70vh)] overflow-y-auto">
             {loading && items.length === 0 ? (

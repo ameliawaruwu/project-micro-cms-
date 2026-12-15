@@ -6,6 +6,24 @@ import { sessionHeaders } from './supabaseClient';
  * Service worker: public/push-sw.js (hanya push & klik notifikasi, tanpa cache).
  */
 const SW_URL = '/push-sw.js';
+/** Diisi saat pengguna sendiri mematikan push di pengaturan; aktivasi otomatis lalu dilewati. */
+const OPT_OUT_KEY = 'lapakq_push_opt_out';
+
+const optedOut = () => {
+  try {
+    return localStorage.getItem(OPT_OUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const setOptOut = (v: boolean) => {
+  try {
+    if (v) localStorage.setItem(OPT_OUT_KEY, '1');
+    else localStorage.removeItem(OPT_OUT_KEY);
+  } catch {
+    /* abaikan */
+  }
+};
 
 export interface NotificationSettings {
   types: string[];
@@ -110,6 +128,39 @@ export const pushService = {
     }
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     await register(sub, language);
+    setOptOut(false);
+  },
+
+  /**
+   * Aktifkan push otomatis setelah login (tanpa langkah manual).
+   * - Izin sudah diberikan → perangkat langsung didaftarkan tanpa dialog.
+   * - Izin belum ditentukan → dialog izin browser diminta; bila browser mewajibkan interaksi
+   *   pengguna, hasilnya 'needs_gesture' dan pemanggil memintanya lagi pada ketukan pertama.
+   * - Diblokir, tidak didukung, atau pengguna mematikannya di pengaturan → dilewati.
+   */
+  async autoEnable(language: 'id' | 'en'): Promise<'on' | 'skip' | 'needs_gesture'> {
+    if (!supported() || optedOut() || Notification.permission === 'denied') return 'skip';
+    if ((await this.deviceState()) === 'on') {
+      await this.sync(language);
+      return 'on';
+    }
+    const settings = await this.getSettings().catch(() => null);
+    const key = settings?.push.enabled ? settings.push.publicKey : null;
+    if (!key) return 'skip';
+    try {
+      await this.enable(key, language);
+      return 'on';
+    } catch (err) {
+      // Dialog tidak tampil/ditutup tanpa memilih (mis. Firefox/Safari tanpa ketukan pengguna).
+      if (err instanceof PushError && err.code === 'dismissed') return 'needs_gesture';
+      return 'skip';
+    }
+  },
+
+  /** Matikan atas pilihan pengguna (diingat agar tidak diaktifkan otomatis lagi). */
+  async turnOff(): Promise<void> {
+    setOptOut(true);
+    await this.disable();
   },
 
   async disable(): Promise<void> {
