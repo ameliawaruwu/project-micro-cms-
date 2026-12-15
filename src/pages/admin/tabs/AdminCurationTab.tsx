@@ -121,7 +121,7 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
       setCurations(curationMap);
 
       // Usulan dari Asisten Belanja ("Pakai usulan"): isi form, manusia yang menyimpan.
-      const draft = canCurate ? takeCurationDraft() : null;
+      const draft = canCurate ? takeCurationDraft(currentUser?.id) : null;
       const draftProduct = draft ? scopedProducts.find((p) => p.id === draft.productId) : undefined;
       if (draft && draftProduct) openProduct(draftProduct, curationMap.get(draftProduct.id), draft);
     } catch (err) {
@@ -142,7 +142,7 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
     if (!canCurate) return;
     const onDraft = () => {
       if (loading) return; // masih memuat: draf diambil oleh loadAll.
-      const draft = takeCurationDraft();
+      const draft = takeCurationDraft(currentUser?.id);
       const p = draft ? products.find((x) => x.id === draft.productId) : undefined;
       if (draft && p) openProduct(p, curations.get(p.id), draft);
     };

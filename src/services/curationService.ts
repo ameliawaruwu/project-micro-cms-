@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { CURATION_DRAFT_PREFIX, userScopedKey } from '../utils/communityModuleStorage';
 
 /**
  * Kurasi Produk Komunitas (Modul Komunitas).
@@ -206,23 +207,27 @@ export interface CurationDraft {
   isFeatured?: boolean;
 }
 
-const DRAFT_KEY = 'lapakq_curation_draft';
 /** Event saat draf baru dibuat; tab Kurasi yang sedang terbuka langsung mengisinya. */
 export const CURATION_DRAFT_EVENT = 'lapakq:curation-draft';
 
-export function setCurationDraft(draft: CurationDraft): void {
+/** Draf disimpan per user (lihat utils/communityModuleStorage); tanpa user tidak disimpan. */
+export function setCurationDraft(userId: string | undefined, draft: CurationDraft): void {
+  const key = userScopedKey(CURATION_DRAFT_PREFIX, userId);
+  if (!key) return;
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    sessionStorage.setItem(key, JSON.stringify(draft));
   } catch {
     // sessionStorage tidak tersedia: draf diabaikan.
   }
   window.dispatchEvent(new Event(CURATION_DRAFT_EVENT));
 }
 
-export function takeCurationDraft(): CurationDraft | null {
+export function takeCurationDraft(userId: string | undefined): CurationDraft | null {
+  const key = userScopedKey(CURATION_DRAFT_PREFIX, userId);
+  if (!key) return null;
   try {
-    const raw = sessionStorage.getItem(DRAFT_KEY);
-    sessionStorage.removeItem(DRAFT_KEY);
+    const raw = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
     if (!raw) return null;
     const d = JSON.parse(raw);
     if (!d || typeof d.productId !== 'string') return null;

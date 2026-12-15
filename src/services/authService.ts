@@ -4,6 +4,7 @@ import { productService } from './productService';
 import { supabase, setSessionToken } from './supabaseClient';
 import { idService } from './idService';
 import { pgrstValue, pgrstLikeValue } from '../utils/postgrestFilter';
+import { clearCommunityModuleStorage } from '../utils/communityModuleStorage';
 
 const AUTH_USER_KEY = 'microcms_auth_user';
 const AUTH_MERCHANT_KEY = 'microcms_auth_merchant';
@@ -866,6 +867,7 @@ class AuthService {
     localStorage.removeItem(ACTIVE_STORE_ID_KEY);
     localStorage.removeItem('microcms_preview_draft');
     sessionStorage.removeItem('microcms_preview_draft');
+    clearCommunityModuleStorage(); // Modul Komunitas: riwayat Asisten Belanja & draf kurasi
     localStorage.setItem('microcms_explicit_logout', 'true');
     adminCredential = null;
     try {

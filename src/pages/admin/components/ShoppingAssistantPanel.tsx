@@ -9,6 +9,8 @@ interface Props {
   isEn: boolean;
   language: 'id' | 'en';
   canCurate: boolean;
+  /** ID user sesi: kunci riwayat chat di sessionStorage (tidak terlihat akun lain). */
+  userId?: string;
   communityName?: string;
   onNavigate: (tab: AdminTab) => void;
 }
@@ -17,7 +19,7 @@ interface Props {
  * Asisten Belanja sebagai panel geser dari kanan (slide-over), bisa dibuka dari halaman
  * sub-admin mana pun tanpa meninggalkan halaman. Riwayat chat sama dengan halaman penuh.
  */
-export const ShoppingAssistantPanel: React.FC<Props> = ({ open, onClose, isEn, language, canCurate, communityName, onNavigate }) => {
+export const ShoppingAssistantPanel: React.FC<Props> = ({ open, onClose, isEn, language, canCurate, userId, communityName, onNavigate }) => {
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -46,6 +48,7 @@ export const ShoppingAssistantPanel: React.FC<Props> = ({ open, onClose, isEn, l
           isEn={isEn}
           language={language}
           canCurate={canCurate}
+          userId={userId}
           onNavigate={onNavigate}
           variant="panel"
           onProposalApplied={onClose}

@@ -9,6 +9,7 @@ import {
 } from '../../../services/communityAssistantService';
 import { curationStatusLabel, setCurationDraft } from '../../../services/curationService';
 import { formatRupiah } from '../../../utils/formatters';
+import { ASSISTANT_CHAT_PREFIX, userScopedKey } from '../../../utils/communityModuleStorage';
 import { AdminTab } from '../types';
 
 /**
@@ -20,6 +21,8 @@ export interface ShoppingAssistantChatProps {
   language: 'id' | 'en';
   /** Sub-Admin Produk: bantuan kurasi + usulan. Sub-Admin Utama: rekomendasi belanja. */
   canCurate: boolean;
+  /** ID user sesi: riwayat disimpan per user agar akun lain di tab yang sama tidak melihatnya. */
+  userId?: string;
   onNavigate: (tab: AdminTab) => void;
   variant?: 'page' | 'panel';
   /** Dipanggil setelah "Pakai usulan" (mis. menutup panel). */
@@ -28,7 +31,6 @@ export interface ShoppingAssistantChatProps {
   renderToolbar?: (ctx: { hasMessages: boolean; clear: () => void }) => React.ReactNode;
 }
 
-const STORAGE_KEY = 'lapakq_community_assistant_chat';
 const SYNC_EVENT = 'lapakq:community-assistant-sync';
 
 /** Merender teks jawaban: paragraf, poin "- ", dan **tebal** (gaya sama dengan asisten lain). */
@@ -60,14 +62,18 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
   isEn,
   language,
   canCurate,
+  userId,
   onNavigate,
   variant = 'page',
   onProposalApplied,
   renderToolbar,
 }) => {
+  // Kunci per user; tanpa ID user riwayat tidak disimpan sama sekali.
+  const storageKey = userScopedKey(ASSISTANT_CHAT_PREFIX, userId);
   const [messages, setMessages] = useState<AssistantMessage[]>(() => {
+    if (!storageKey) return [];
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
+      const raw = sessionStorage.getItem(storageKey);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.slice(-30) : [];
     } catch {
@@ -80,11 +86,14 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
   const instanceId = useRef(Math.random().toString(36).slice(2));
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30)));
-    } catch {}
-    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { from: instanceId.current, messages } }));
+    if (storageKey) {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(messages.slice(-30)));
+      } catch {}
+    }
+    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: { from: instanceId.current, userId, messages } }));
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
 
   const suggestions = canCurate
@@ -124,7 +133,7 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
   };
 
   const applyProposal = (p: NonNullable<AssistantMessage['proposals']>[number]) => {
-    setCurationDraft({ productId: p.productId, status: p.status, note: p.note || undefined, isFeatured: p.isFeatured });
+    setCurationDraft(userId, { productId: p.productId, status: p.status, note: p.note || undefined, isFeatured: p.isFeatured });
     onNavigate('curation');
     onProposalApplied?.();
   };
@@ -132,12 +141,12 @@ export const ShoppingAssistantChat: React.FC<ShoppingAssistantChatProps> = ({
   // Halaman penuh & panel geser memakai riwayat yang sama (sessionStorage): sinkronkan antar-instans.
   useEffect(() => {
     const onSync = (e: Event) => {
-      const detail = (e as CustomEvent<{ from: string; messages: AssistantMessage[] }>).detail;
-      if (detail && detail.from !== instanceId.current) setMessages(detail.messages);
+      const detail = (e as CustomEvent<{ from: string; userId?: string; messages: AssistantMessage[] }>).detail;
+      if (detail && detail.from !== instanceId.current && detail.userId === userId) setMessages(detail.messages);
     };
     window.addEventListener(SYNC_EVENT, onSync);
     return () => window.removeEventListener(SYNC_EVENT, onSync);
-  }, []);
+  }, [userId]);
 
   return (
     <>

@@ -927,6 +927,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               isEn={isEn}
               language={isEn ? 'en' : 'id'}
               canCurate={isSubAdminProduk && !isSubAdminUmum}
+              userId={loggedInUser?.id}
               communityName={loggedInUser?.communityName}
               onNavigate={selectTab}
             />
@@ -1149,6 +1150,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           isEn={isEn}
           language={isEn ? 'en' : 'id'}
           canCurate={isSubAdminProduk && !isSubAdminUmum}
+          userId={loggedInUser?.id}
           communityName={loggedInUser?.communityName}
           onNavigate={selectTab}
         />

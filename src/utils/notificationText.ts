@@ -43,6 +43,12 @@ const PORTAL_KIND: Record<string, { id: string; en: string }> = {
   curation_report: { id: 'laporan kurasi', en: 'curation report' },
 };
 
+const CURATION_RESULT: Record<string, { id: string; en: string }> = {
+  recommended: { id: 'direkomendasikan', en: 'recommended' },
+  needs_improvement: { id: 'perlu perbaikan', en: 'needs improvement' },
+  not_recommended: { id: 'tidak direkomendasikan', en: 'not recommended' },
+};
+
 const ROLE_LABEL: Record<string, { id: string; en: string }> = {
   merchant: { id: 'pemilik toko', en: 'store owner' },
   sub_admin: { id: 'Sub-Admin Utama', en: 'Main Sub-Admin' },
@@ -171,6 +177,27 @@ export const notificationText = (n: AppNotification, isEn: boolean): Text => {
       return isEn
         ? { title: 'New comment in the Community Portal', body: `${str(d.author, 'A staff member')} commented on "${str(d.title, '')}".` }
         : { title: 'Komentar baru di Portal Komunitas', body: `${str(d.author, 'Staf')} mengomentari "${str(d.title, '')}".` };
+    case 'curation_result': {
+      // Hasil kurasi Sub-Admin Produk untuk merchant (20261216_curation_merchant_notification.sql).
+      const status = pick(CURATION_RESULT, d.status, isEn);
+      const note = typeof d.note === 'string' && d.note.trim() ? d.note.trim() : '';
+      const featured = d.featured === true && d.status === 'recommended';
+      return isEn
+        ? {
+            title: featured ? 'Your product is a community pick' : 'Product curation result',
+            body:
+              `${str(d.community, 'Your community')} rated "${str(d.product)}" as ${status}` +
+              (featured ? ' and made it a community pick' : '') +
+              (note ? `. Note: ${note}` : '.'),
+          }
+        : {
+            title: featured ? 'Produk Anda jadi unggulan komunitas' : 'Hasil kurasi produk',
+            body:
+              `${str(d.community, 'Komunitas')} menilai "${str(d.product)}" ${status}` +
+              (featured ? ' dan menjadikannya unggulan komunitas' : '') +
+              (note ? `. Catatan: ${note}` : '.'),
+          };
+    }
     default:
       return { title: n.title, body: n.body || '' };
   }

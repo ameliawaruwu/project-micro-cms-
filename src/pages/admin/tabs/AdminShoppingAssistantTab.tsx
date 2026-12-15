@@ -8,17 +8,20 @@ interface Props {
   language: 'id' | 'en';
   /** Sub-Admin Produk: bantuan kurasi + usulan. Sub-Admin Utama: rekomendasi belanja. */
   canCurate: boolean;
+  /** ID user sesi: kunci riwayat chat di sessionStorage (tidak terlihat akun lain). */
+  userId?: string;
   communityName?: string;
   onNavigate: (tab: AdminTab) => void;
 }
 
 /** Halaman penuh Asisten Belanja Komunitas (menu sidebar sub-admin). */
-export const AdminShoppingAssistantTab: React.FC<Props> = ({ isEn, language, canCurate, communityName, onNavigate }) => (
+export const AdminShoppingAssistantTab: React.FC<Props> = ({ isEn, language, canCurate, userId, communityName, onNavigate }) => (
   <div className="space-y-4 flex flex-col">
     <ShoppingAssistantChat
       isEn={isEn}
       language={language}
       canCurate={canCurate}
+      userId={userId}
       onNavigate={onNavigate}
       renderToolbar={({ hasMessages, clear }) => (
         <div className="pb-3 border-b border-[#E5E0DD] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
