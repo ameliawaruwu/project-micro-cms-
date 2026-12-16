@@ -24,6 +24,8 @@ export interface ProductCuration {
   note?: string;
   isFeatured: boolean;
   curatedBy?: string;
+  /** Nama penilai (dari RPC baca; tidak ada di hasil simpan). */
+  curatedByName?: string;
   curatedAt: string;
 }
 
@@ -34,7 +36,45 @@ export interface CurationHistoryEntry {
   note?: string;
   isFeatured: boolean;
   curatedBy?: string;
+  curatedByName?: string;
   createdAt: string;
+}
+
+/** Filter tab Kurasi. */
+export type CurationListFilter = 'all' | CurationViewStatus | 'featured';
+
+/** Produk toko binaan beserta hasil kurasinya (bentuk ringkas untuk tab Kurasi). */
+export interface CurationProduct {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  stock: number;
+  status?: string;
+  description: string;
+  imageUrl?: string;
+  images: string[];
+  storeId: string;
+  storeName: string;
+  createdAt?: string;
+  curation?: ProductCuration;
+}
+
+export interface CurationMetrics {
+  total: number;
+  pending: number;
+  recommended: number;
+  needs_improvement: number;
+  not_recommended: number;
+  featured: number;
+}
+
+export interface CurationListPage {
+  metrics: CurationMetrics;
+  stores: { id: string; name: string }[];
+  /** Jumlah produk yang cocok dengan filter (untuk paginasi). */
+  total: number;
+  products: CurationProduct[];
 }
 
 export type CurationErrorCode =
@@ -48,6 +88,7 @@ export type CurationErrorCode =
   | 'note_too_long'
   | 'featured_requires_recommended'
   | 'not_curated'
+  | 'invalid_store'
   | 'unknown';
 
 export const CURATION_NOTE_MAX = 500;
@@ -72,6 +113,7 @@ const KNOWN_CODES: CurationErrorCode[] = [
   'note_too_long',
   'featured_requires_recommended',
   'not_curated',
+  'invalid_store',
 ];
 
 const toCode = (raw: unknown): CurationErrorCode =>
@@ -140,8 +182,38 @@ const mapHistory = (r: any): CurationHistoryEntry => ({
   note: r.note || undefined,
   isFeatured: !!r.is_featured,
   curatedBy: r.curated_by || undefined,
+  curatedByName: r.curated_by_name || undefined,
   createdAt: r.created_at,
 });
+
+const mapCurationProduct = (r: any): CurationProduct => {
+  const images = Array.isArray(r.images) ? r.images.filter((x: unknown) => typeof x === 'string' && x) : [];
+  return {
+    id: String(r.id),
+    name: String(r.name || ''),
+    category: r.category || '',
+    price: Number(r.price) || 0,
+    stock: Number(r.stock) || 0,
+    status: r.status || undefined,
+    description: r.description || '',
+    imageUrl: r.image_url || undefined,
+    images,
+    storeId: String(r.store_id),
+    storeName: String(r.store_name || r.store_id),
+    createdAt: r.created_at || undefined,
+    curation: r.curation_status
+      ? {
+          communityId: '',
+          productId: String(r.id),
+          status: r.curation_status,
+          note: r.note || undefined,
+          isFeatured: !!r.is_featured,
+          curatedByName: r.curated_by_name || undefined,
+          curatedAt: r.curated_at,
+        }
+      : undefined,
+  };
+};
 
 class CurationService {
   /** Semua penilaian di komunitas user sesi (RLS membatasi ke komunitasnya). */
@@ -154,16 +226,52 @@ class CurationService {
     return (data || []).map(mapCuration);
   }
 
-  /** Riwayat keputusan kurasi satu produk (terbaru dulu). */
+  /** Riwayat keputusan kurasi satu produk (terbaru dulu), dengan nama penilai. */
   async getHistory(productId: string, limit = 20): Promise<CurationHistoryEntry[]> {
-    const { data, error } = await supabase
-      .from('community_product_curation_history')
-      .select('*')
-      .eq('product_id', productId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-    if (error) throw error;
-    return (data || []).map(mapHistory);
+    const { data, error } = await supabase.rpc('curation_get_history', { p_product_id: productId, p_limit: limit });
+    if (error) throw new CurationError('unknown');
+    if (!data?.success) throw new CurationError(toCode(data?.code));
+    return (data.history || []).map(mapHistory);
+  }
+
+  /**
+   * Satu halaman produk toko binaan untuk tab Kurasi. Filter, urutan (belum dinilai dulu),
+   * dan pembagian halaman dikerjakan database (RPC curation_list_products).
+   */
+  async listProducts(opts: {
+    search?: string;
+    storeId?: string;
+    status?: CurationListFilter;
+    limit?: number;
+    offset?: number;
+    /** Hanya satu produk (mis. membuka usulan Asisten Belanja). */
+    productId?: string;
+  }): Promise<CurationListPage> {
+    const { data, error } = await supabase.rpc('curation_list_products', {
+      p_search: opts.search?.trim() || null,
+      p_store_id: opts.storeId || null,
+      p_status: opts.status || 'all',
+      p_limit: opts.limit ?? 25,
+      p_offset: opts.offset ?? 0,
+      p_product_id: opts.productId || null,
+    });
+    if (error) throw new CurationError('unknown');
+    if (!data?.success) throw new CurationError(toCode(data?.code));
+    const m = data.metrics || {};
+    const num = (v: unknown) => Number(v) || 0;
+    return {
+      metrics: {
+        total: num(m.total),
+        pending: num(m.pending),
+        recommended: num(m.recommended),
+        needs_improvement: num(m.needs_improvement),
+        not_recommended: num(m.not_recommended),
+        featured: num(m.featured),
+      },
+      stores: (data.stores || []).map((s: any) => ({ id: String(s.id), name: String(s.name || s.id) })),
+      total: num(data.total),
+      products: (data.products || []).map(mapCurationProduct),
+    };
   }
 
   /** Simpan penilaian. Melempar CurationError dengan kode dari database bila ditolak. */

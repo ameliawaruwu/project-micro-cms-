@@ -189,6 +189,12 @@ export const portalService = {
     };
   },
 
+  /** Satu postingan (mis. dibuka dari notifikasi). Melempar PortalError('post_not_found') bila sudah tidak ada. */
+  async getPost(postId: string): Promise<PortalPost> {
+    const data = await rpc('portal_get_post', { p_post_id: postId });
+    return mapPost(data.post);
+  },
+
   async listComments(postId: string): Promise<PortalComment[]> {
     const data = await rpc('portal_list_comments', { p_post_id: postId });
     return (data.comments || []).map(mapComment);

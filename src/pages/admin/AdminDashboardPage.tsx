@@ -205,6 +205,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isAssistantPanelOpen, setIsAssistantPanelOpen] = useState(false);
   const closeAssistantPanel = React.useCallback(() => setIsAssistantPanelOpen(false), []);
+  // Modul Komunitas: postingan Portal yang dibuka dari notifikasi (data.post_id).
+  const [portalFocusPostId, setPortalFocusPostId] = useState<string | null>(null);
   const activeAdminName =
     loggedInUser?.name?.replace(/Kroomify/g, 'LapakQ') ||
     (isSubAdminUmum
@@ -856,9 +858,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           activeAdminEmail={activeAdminEmail}
           activeAdminAvatar={activeAdminAvatar}
           onOpenProfile={() => setIsProfileModalOpen(true)}
-          onNotificationNavigate={(link) => {
+          onNotificationNavigate={(link, _storeId, notification) => {
             const target = navItems.find((item) => item.id === link);
-            if (target) selectTab(target.id);
+            if (!target) return;
+            if (target.id === 'portal') {
+              const postId = notification?.data?.post_id;
+              setPortalFocusPostId(typeof postId === 'string' ? postId : null);
+            }
+            selectTab(target.id);
           }}
         />
 
@@ -919,7 +926,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {activeTab === 'portal' && (isSubAdminUmum || isSubAdminProduk) && (
-            <AdminPortalTab currentUser={loggedInUser} language={language} onShowToast={showToast} />
+            <AdminPortalTab
+              currentUser={loggedInUser}
+              language={language}
+              onShowToast={showToast}
+              focusPostId={portalFocusPostId}
+              onFocusHandled={() => setPortalFocusPostId(null)}
+            />
           )}
 
           {activeTab === 'shopping-assistant' && (isSubAdminUmum || isSubAdminProduk) && (

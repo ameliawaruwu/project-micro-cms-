@@ -33,11 +33,16 @@ import {
   PORTAL_BODY_MIN,
   PORTAL_COMMENT_MAX,
 } from '../../../services/portalService';
+import { curationService, curationErrorText, CurationError } from '../../../services/curationService';
 
 interface Props {
   currentUser?: User | null;
   language?: string;
   onShowToast?: (msg: string) => void;
+  /** Postingan yang dibuka dari notifikasi: digulir, disorot, dan komentarnya dibuka. */
+  focusPostId?: string | null;
+  /** Dipanggil setelah focusPostId diproses agar tidak diulang. */
+  onFocusHandled?: () => void;
 }
 
 type KindFilter = 'all' | PortalPostKind;
@@ -53,7 +58,7 @@ const KIND_STYLE: Record<PortalPostKind, { badge: string; icon: typeof Megaphone
 
 const errCode = (err: unknown) => (err instanceof PortalError ? err.code : 'unknown');
 
-export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', onShowToast }) => {
+export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', onShowToast, focusPostId, onFocusHandled }) => {
   const isEn = language === 'en';
   const locale = isEn ? 'en-US' : 'id-ID';
   const notify = (msg: string) => onShowToast?.(msg);
@@ -86,6 +91,7 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busyPost, setBusyPost] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
 
   const allowedKinds = role ? PORTAL_KINDS_BY_ROLE[role] : [];
 
@@ -197,6 +203,57 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
     }
   };
 
+  // Laporan kurasi: isi judul & isi dari ringkasan kurasi komunitas (data dari database).
+  // Teks menjadi isi postingan biasa yang masih bisa diedit sebelum diterbitkan.
+  const [fillingReport, setFillingReport] = useState(false);
+  const fillFromCurationSummary = async () => {
+    if (formBody.trim() && !window.confirm(isEn ? 'Replace the current content with the curation summary?' : 'Ganti isi saat ini dengan ringkasan kurasi?')) {
+      return;
+    }
+    setFillingReport(true);
+    setFormError('');
+    try {
+      const { metrics: m } = await curationService.listProducts({ limit: 1 });
+      const assessed = m.total - m.pending;
+      const pct = m.total ? Math.round((assessed / m.total) * 100) : 0;
+      const date = new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
+      const n = (v: number) => v.toLocaleString(locale);
+      if (isEn) {
+        setFormTitle(`Curation report — ${date}`.slice(0, PORTAL_TITLE_MAX));
+        setFormBody(
+          [
+            `Product curation progress${communityName ? ` for ${communityName}` : ''}: ${n(assessed)} of ${n(m.total)} products assessed (${pct}%).`,
+            '',
+            `- Recommended: ${n(m.recommended)} (community picks: ${n(m.featured)})`,
+            `- Needs improvement: ${n(m.needs_improvement)}`,
+            `- Not recommended: ${n(m.not_recommended)}`,
+            `- Not assessed yet: ${n(m.pending)}`,
+            '',
+            'Next steps: ',
+          ].join('\n')
+        );
+      } else {
+        setFormTitle(`Laporan kurasi — ${date}`.slice(0, PORTAL_TITLE_MAX));
+        setFormBody(
+          [
+            `Perkembangan kurasi produk${communityName ? ` ${communityName}` : ''}: ${n(assessed)} dari ${n(m.total)} produk sudah dinilai (${pct}%).`,
+            '',
+            `- Direkomendasikan: ${n(m.recommended)} (unggulan komunitas: ${n(m.featured)})`,
+            `- Perlu perbaikan: ${n(m.needs_improvement)}`,
+            `- Tidak direkomendasikan: ${n(m.not_recommended)}`,
+            `- Belum dinilai: ${n(m.pending)}`,
+            '',
+            'Langkah berikutnya: ',
+          ].join('\n')
+        );
+      }
+    } catch (err) {
+      setFormError(curationErrorText(err instanceof CurationError ? err.code : 'unknown', isEn));
+    } finally {
+      setFillingReport(false);
+    }
+  };
+
   // ---- Aksi postingan ----
   const togglePin = async (p: PortalPost) => {
     setBusyPost(p.id);
@@ -268,6 +325,33 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
       notify(portalErrorText(errCode(err), isEn));
     }
   };
+
+  // Dibuka dari notifikasi: tampilkan postingan itu (ambil dari server bila belum dimuat).
+  useEffect(() => {
+    if (!focusPostId || loading) return;
+    const id = focusPostId;
+    onFocusHandled?.();
+    (async () => {
+      if (!posts.some((p) => p.id === id)) {
+        try {
+          const post = await portalService.getPost(id);
+          setPosts((prev) => (prev.some((x) => x.id === id) ? prev : [post, ...prev]));
+        } catch (err) {
+          notify(portalErrorText(errCode(err), isEn));
+          return;
+        }
+      }
+      setExpanded((m) => ({ ...m, [id]: true }));
+      setOpenThreads((m) => ({ ...m, [id]: true }));
+      loadThread(id);
+      setHighlightId(id);
+      window.setTimeout(() => {
+        document.getElementById(`portal-post-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+      window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 4000);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusPostId, loading]);
 
   const filters: { key: KindFilter; label: string }[] = useMemo(
     () => [
@@ -369,7 +453,14 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
             return (
               <article
                 key={p.id}
-                className={`bg-white rounded-xl border shadow-xs ${p.isPinned ? 'border-[#66000E]/30' : 'border-gray-200'}`}
+                id={`portal-post-${p.id}`}
+                className={`bg-white rounded-xl border shadow-xs scroll-mt-4 transition-shadow ${
+                  highlightId === p.id
+                    ? 'border-[#66000E] ring-2 ring-[#66000E]/20'
+                    : p.isPinned
+                      ? 'border-[#66000E]/30'
+                      : 'border-gray-200'
+                }`}
               >
                 <div className="p-4 space-y-2">
                   <div className="flex items-start justify-between gap-3">
@@ -630,9 +721,22 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
                 />
               </div>
               <div>
-                <label htmlFor="portal-body" className="text-xs font-semibold text-gray-700">
-                  {isEn ? 'Content' : 'Isi'}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="portal-body" className="text-xs font-semibold text-gray-700">
+                    {isEn ? 'Content' : 'Isi'}
+                  </label>
+                  {!editing && formKind === 'curation_report' && (
+                    <button
+                      type="button"
+                      onClick={fillFromCurationSummary}
+                      disabled={fillingReport}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#66000E] hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      {fillingReport ? <Loader2 className="w-3 h-3 animate-spin" /> : <ClipboardList className="w-3 h-3" />}
+                      {isEn ? 'Fill from curation summary' : 'Isi dari ringkasan kurasi'}
+                    </button>
+                  )}
+                </div>
                 <textarea
                   id="portal-body"
                   value={formBody}

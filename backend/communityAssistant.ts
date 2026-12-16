@@ -148,7 +148,8 @@ async function queryProducts(
   const base = [`p.store_id IN (${STORES_IN_COMMUNITY})`, ...where].join(' AND ');
   const limit = opts.limit ? `LIMIT ${Math.max(1, Math.min(500, Math.round(opts.limit)))}` : '';
   const cols = `p.id, p.name, p.category, p.price, p.stock, p.status, p.description, p.image_url, p.images,
-                p.store_id, st.name AS store_name, COALESCE(st.is_suspended, false) AS store_suspended`;
+                p.store_id, st.name AS store_name, COALESCE(st.is_suspended, false) AS store_suspended,
+                COALESCE(st.is_published, false) AS store_published`;
   try {
     const r = await pool.query(
       `SELECT ${cols}, c.status AS curation_status, c.note AS curation_note, COALESCE(c.is_featured, false) AS is_featured
@@ -175,6 +176,18 @@ async function queryProducts(
   }
 }
 
+/**
+ * Alasan produk tidak boleh masuk kartu rekomendasi belanja, atau null bila layak.
+ * Ditegakkan server (bukan hanya lewat prompt): pembeli tidak bisa membeli produk ini.
+ */
+function unbuyableReason(row: any): string | null {
+  if (row.status === 'Nonaktif') return 'inactive';
+  if (Number(row.stock || 0) <= 0) return 'out_of_stock';
+  if (row.store_suspended) return 'store_suspended';
+  if (!row.store_published) return 'store_not_published';
+  return null;
+}
+
 const brief = (row: any) => ({
   product_id: row.id,
   name: row.name,
@@ -183,6 +196,7 @@ const brief = (row: any) => ({
   price: Number(row.price || 0),
   stock: Number(row.stock || 0),
   active: row.status !== 'Nonaktif' && !row.store_suspended,
+  buyable: unbuyableReason(row) === null,
   curation: row.curation_status || 'pending',
   featured: !!row.is_featured,
 });
@@ -243,7 +257,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
     name: 'recommend_products',
     description:
       'Tampilkan SATU daftar rekomendasi belanja kepada pengguna sebagai kartu produk. Server memuat harga & stok dari database dan menghitung total. ' +
-      'Isi product_ids dari hasil tool lain (maks 10). Utamakan produk aktif, stok tersedia, dan berstatus recommended/unggulan.',
+      'Isi product_ids dari hasil tool lain (maks 10). Hanya produk dengan buyable=true yang ditampilkan; produk nonaktif, stok habis, atau dari toko ditangguhkan/belum terbit dilewati server (lihat excluded). Utamakan yang berstatus recommended/unggulan.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -430,9 +444,14 @@ export async function runTool(scope: Scope, name: string, args: Record<string, a
       if (!ids.length) return { error: 'no_products' };
       const { rows } = await loadProductsByIds(scope, ids as string[]);
       const byId = new Map(rows.map((r) => [r.id, r]));
+      // Produk nonaktif, stok habis, atau dari toko yang ditangguhkan/belum terbit tidak ditampilkan.
+      const excluded = rows
+        .map((r) => ({ product_id: r.id, reason: unbuyableReason(r) }))
+        .filter((x) => x.reason !== null);
+      const excludedIds = new Set(excluded.map((x) => x.product_id));
       const items: RecItem[] = (ids as string[])
         .map((id) => byId.get(id))
-        .filter(Boolean)
+        .filter((r) => r && !excludedIds.has(r.id))
         .map((r: any) => ({
           id: r.id,
           name: r.name,
@@ -444,13 +463,18 @@ export async function runTool(scope: Scope, name: string, args: Record<string, a
           curationStatus: r.curation_status || null,
           isFeatured: !!r.is_featured,
         }));
-      if (!items.length) return { error: 'products_not_in_community' };
+      if (!items.length) {
+        return excluded.length
+          ? { error: 'no_buyable_products', excluded, hint: 'Pilih produk aktif dengan stok tersedia dari toko yang terbit.' }
+          : { error: 'products_not_in_community' };
+      }
       const total = items.reduce((s, i) => s + i.price, 0);
       out.recommendations.push({ title: str(args.title, 120) || 'Rekomendasi', reason: str(args.reason, 300) || null, items, total });
       return {
         shown: true,
         items: items.length,
         skipped_ids: (ids as string[]).filter((id) => !byId.has(id)),
+        excluded,
         total_price: total,
       };
     }

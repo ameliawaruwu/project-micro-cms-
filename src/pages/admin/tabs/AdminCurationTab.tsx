@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ClipboardCheck,
   BadgeCheck,
@@ -14,27 +14,28 @@ import {
   Wrench,
   ThumbsDown,
   Eye,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import SearchableSelect from '../../../components/common/SearchableSelect';
-import { Product, Store, User } from '../../../types';
-import { productService } from '../../../services/productService';
-import { storeService } from '../../../services/storeService';
+import { User } from '../../../types';
 import {
   curationService,
   curationErrorText,
   curationStatusLabel,
   CurationError,
   CurationHistoryEntry,
+  CurationListFilter,
+  CurationMetrics,
+  CurationProduct,
   CurationStatus,
   CurationViewStatus,
-  ProductCuration,
   CURATION_NOTE_MAX,
   CURATION_NOTE_MIN,
   CurationDraft,
   takeCurationDraft,
   CURATION_DRAFT_EVENT,
 } from '../../../services/curationService';
-import { storeInCommunity } from '../../../utils/communityMembership';
 import { formatRupiah } from '../../../utils/formatters';
 
 interface AdminCurationTabProps {
@@ -45,20 +46,24 @@ interface AdminCurationTabProps {
   canCurate?: boolean;
 }
 
-type StatusFilter = 'all' | CurationViewStatus | 'featured';
+type StatusFilter = CurationListFilter;
+
+const PAGE_SIZE = 25;
+
+const EMPTY_METRICS: CurationMetrics = {
+  total: 0,
+  pending: 0,
+  recommended: 0,
+  needs_improvement: 0,
+  not_recommended: 0,
+  featured: 0,
+};
 
 const STATUS_BADGE: Record<CurationViewStatus, string> = {
   pending: 'bg-gray-100 text-gray-600 border-gray-200',
   recommended: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   needs_improvement: 'bg-amber-50 text-amber-700 border-amber-200',
   not_recommended: 'bg-red-50 text-red-700 border-red-200',
-};
-
-const STATUS_ORDER: Record<CurationViewStatus, number> = {
-  pending: 0,
-  needs_improvement: 1,
-  not_recommended: 2,
-  recommended: 3,
 };
 
 const OPTIONS: { value: CurationStatus; icon: typeof ThumbsUp; tone: string }[] = [
@@ -77,142 +82,133 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
   const locale = isEn ? 'en-US' : 'id-ID';
   const notify = (msg: string) => onShowToast?.(msg);
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [stores, setStores] = useState<Store[]>([]);
-  const [curations, setCurations] = useState<Map<string, ProductCuration>>(new Map());
+  // Satu halaman produk + ringkasan dari database (RPC curation_list_products).
+  const [products, setProducts] = useState<CurationProduct[]>([]);
+  const [stores, setStores] = useState<{ id: string; name: string }[]>([]);
+  const [metrics, setMetrics] = useState<CurationMetrics>(EMPTY_METRICS);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [storeFilter, setStoreFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
   // Modal penilaian / detail
-  const [selected, setSelected] = useState<Product | null>(null);
+  const [selected, setSelected] = useState<CurationProduct | null>(null);
   const [formStatus, setFormStatus] = useState<CurationStatus | null>(null);
   const [formNote, setFormNote] = useState('');
   const [formFeatured, setFormFeatured] = useState(false);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [history, setHistory] = useState<CurationHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [fromAssistant, setFromAssistant] = useState(false);
+  const requestSeq = useRef(0);
+  const historySeq = useRef(0);
 
   const communityId = currentUser?.communityId;
   const communityName = (currentUser?.communityName || '').trim();
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const loadAll = async () => {
+  // Pencarian diketik: tunggu sebentar sebelum meminta ke server.
+  useEffect(() => {
+    const t = window.setTimeout(() => setSearchQuery(searchInput.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  // Filter berubah: kembali ke halaman pertama.
+  useEffect(() => {
+    setPage(0);
+  }, [searchQuery, storeFilter, statusFilter]);
+
+  const loadPage = async () => {
+    if (!communityId) return;
+    const seq = ++requestSeq.current;
     setLoading(true);
     setLoadError(false);
     try {
-      const [allProducts, allStores, rows] = await Promise.all([
-        productService.getAllProducts(),
-        storeService.getStores(),
-        curationService.listCurations(),
-      ]);
-      const scopedStores = communityId
-        ? (allStores || []).filter((s) => storeInCommunity(s, communityId, communityName.toLowerCase()))
-        : [];
-      const storeIds = new Set(scopedStores.map((s) => s.id));
-      const scopedProducts = (allProducts || []).filter((p) => storeIds.has(p.storeId));
-      const curationMap = new Map(rows.map((r) => [r.productId, r]));
-      setStores(scopedStores);
-      setProducts(scopedProducts);
-      setCurations(curationMap);
-
-      // Usulan dari Asisten Belanja ("Pakai usulan"): isi form, manusia yang menyimpan.
-      const draft = canCurate ? takeCurationDraft(currentUser?.id) : null;
-      const draftProduct = draft ? scopedProducts.find((p) => p.id === draft.productId) : undefined;
-      if (draft && draftProduct) openProduct(draftProduct, curationMap.get(draftProduct.id), draft);
+      const res = await curationService.listProducts({
+        search: searchQuery,
+        storeId: storeFilter === 'all' ? undefined : storeFilter,
+        status: statusFilter,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+      });
+      if (seq !== requestSeq.current) return; // jawaban permintaan lama
+      setProducts(res.products);
+      setStores(res.stores);
+      setMetrics(res.metrics);
+      setTotal(res.total);
+      // Halaman di luar jangkauan (mis. setelah item terakhir berubah status): mundur satu.
+      if (res.products.length === 0 && page > 0 && res.total > 0) setPage(Math.ceil(res.total / PAGE_SIZE) - 1);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       console.error('[AdminCurationTab] load error:', err);
       setLoadError(true);
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadAll();
+    loadPage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [communityId]);
+  }, [communityId, searchQuery, storeFilter, statusFilter, page]);
 
-  // "Pakai usulan" dari panel Asisten Belanja saat tab ini sudah terbuka.
-  useEffect(() => {
+  // Usulan dari Asisten Belanja ("Pakai usulan"): ambil produknya dari server lalu isi form;
+  // manusia yang menyimpan. Dipanggil saat tab dibuka dan saat draf baru dibuat.
+  const openDraftIfAny = async () => {
     if (!canCurate) return;
-    const onDraft = () => {
-      if (loading) return; // masih memuat: draf diambil oleh loadAll.
-      const draft = takeCurationDraft(currentUser?.id);
-      const p = draft ? products.find((x) => x.id === draft.productId) : undefined;
-      if (draft && p) openProduct(p, curations.get(p.id), draft);
-    };
-    window.addEventListener(CURATION_DRAFT_EVENT, onDraft);
-    return () => window.removeEventListener(CURATION_DRAFT_EVENT, onDraft);
+    const draft = takeCurationDraft(currentUser?.id);
+    if (!draft) return;
+    try {
+      const res = await curationService.listProducts({ productId: draft.productId, limit: 1 });
+      const product = res.products[0];
+      if (product) openProduct(product, draft);
+      else notify(curationErrorText('not_in_community', isEn));
+    } catch (err) {
+      notify(curationErrorText(err instanceof CurationError ? err.code : 'unknown', isEn));
+    }
+  };
+
+  useEffect(() => {
+    if (!communityId) return;
+    openDraftIfAny();
+    window.addEventListener(CURATION_DRAFT_EVENT, openDraftIfAny);
+    return () => window.removeEventListener(CURATION_DRAFT_EVENT, openDraftIfAny);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canCurate, loading, products, curations]);
+  }, [communityId, canCurate]);
 
-  const storesById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
-  const statusOf = (productId: string): CurationViewStatus => curations.get(productId)?.status || 'pending';
-
-  const metrics = useMemo(() => {
-    const m = { pending: 0, recommended: 0, needs_improvement: 0, not_recommended: 0, featured: 0 };
-    products.forEach((p) => {
-      const c = curations.get(p.id);
-      m[c?.status || 'pending'] += 1;
-      if (c?.isFeatured) m.featured += 1;
-    });
-    return m;
-  }, [products, curations]);
-
-  const progress = products.length ? Math.round(((products.length - metrics.pending) / products.length) * 100) : 0;
-
-  const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products
-      .filter((p) => {
-        const c = curations.get(p.id);
-        const status: CurationViewStatus = c?.status || 'pending';
-        const matchesSearch =
-          !q ||
-          p.name.toLowerCase().includes(q) ||
-          (p.category || '').toLowerCase().includes(q) ||
-          (storesById.get(p.storeId)?.name.toLowerCase().includes(q) ?? false);
-        const matchesStore = storeFilter === 'all' || p.storeId === storeFilter;
-        const matchesStatus =
-          statusFilter === 'all' ||
-          (statusFilter === 'featured' ? !!c?.isFeatured : status === statusFilter);
-        return matchesSearch && matchesStore && matchesStatus;
-      })
-      .sort((a, b) => {
-        const diff = STATUS_ORDER[statusOf(a.id)] - STATUS_ORDER[statusOf(b.id)];
-        if (diff !== 0) return diff;
-        return (b.createdAt || '').localeCompare(a.createdAt || '');
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [products, curations, searchQuery, storeFilter, statusFilter, storesById]);
-
-  const openProduct = async (p: Product, current?: ProductCuration, draft?: CurationDraft) => {
-    const c = current ?? curations.get(p.id);
+  const openProduct = async (p: CurationProduct, draft?: CurationDraft) => {
+    const c = p.curation;
     setSelected(p);
     setFormStatus(draft?.status || c?.status || null);
     setFormNote(draft ? draft.note || '' : c?.note || '');
     setFormFeatured(draft ? !!draft.isFeatured : !!c?.isFeatured);
     setFromAssistant(!!draft);
     setFormError('');
+    setConfirmReset(false);
     setHistory([]);
     setHistoryLoading(true);
+    const seq = ++historySeq.current;
     try {
-      setHistory(await curationService.getHistory(p.id));
+      const list = await curationService.getHistory(p.id);
+      if (seq === historySeq.current) setHistory(list);
     } catch (err) {
       console.error('[AdminCurationTab] history error:', err);
     } finally {
-      setHistoryLoading(false);
+      if (seq === historySeq.current) setHistoryLoading(false);
     }
   };
 
   const closeModal = () => {
     if (saving) return;
     setSelected(null);
+    setConfirmReset(false);
   };
 
   useEffect(() => {
@@ -250,13 +246,13 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
         note: noteTrimmed,
         isFeatured: formStatus === 'recommended' && formFeatured,
       });
-      setCurations((prev) => new Map(prev).set(saved.productId, saved));
       notify(
         isEn
           ? `"${selected.name}" marked as ${curationStatusLabel(saved.status, true).toLowerCase()}.`
           : `"${selected.name}" ditandai ${curationStatusLabel(saved.status, false).toLowerCase()}.`
       );
       setSelected(null);
+      loadPage(); // ringkasan & urutan ikut diperbarui
     } catch (err) {
       const code = err instanceof CurationError ? err.code : 'unknown';
       setFormError(curationErrorText(code, isEn));
@@ -271,13 +267,10 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
     setFormError('');
     try {
       await curationService.reset(selected.id);
-      setCurations((prev) => {
-        const next = new Map(prev);
-        next.delete(selected.id);
-        return next;
-      });
       notify(isEn ? `Assessment for "${selected.name}" cleared.` : `Penilaian "${selected.name}" dibatalkan.`);
       setSelected(null);
+      setConfirmReset(false);
+      loadPage();
     } catch (err) {
       const code = err instanceof CurationError ? err.code : 'unknown';
       setFormError(curationErrorText(code, isEn));
@@ -291,6 +284,9 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
       ? new Date(iso).toLocaleString(locale, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
       : '—';
 
+  const assessed = metrics.total - metrics.pending;
+  const progress = metrics.total ? Math.round((assessed / metrics.total) * 100) : 0;
+
   const metricCards: { key: StatusFilter; label: string; value: number; tone: string }[] = [
     { key: 'pending', label: curationStatusLabel('pending', isEn), value: metrics.pending, tone: 'text-gray-900' },
     { key: 'recommended', label: curationStatusLabel('recommended', isEn), value: metrics.recommended, tone: 'text-emerald-600' },
@@ -299,9 +295,9 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
     { key: 'featured', label: isEn ? 'Community picks' : 'Unggulan komunitas', value: metrics.featured, tone: 'text-[#66000E]' },
   ];
 
-  const selectedCuration = selected ? curations.get(selected.id) : undefined;
-  const selectedImage = selected ? selected.imageUrl || selected.images?.[0] : undefined;
-  const selectedPhotoCount = selected ? (selected.images?.length || (selected.imageUrl ? 1 : 0)) : 0;
+  const selectedCuration = selected?.curation;
+  const selectedImage = selected ? selected.imageUrl || selected.images[0] : undefined;
+  const selectedPhotoCount = selected ? (selected.images.length || (selected.imageUrl ? 1 : 0)) : 0;
 
   if (!communityId) {
     return (
@@ -341,8 +337,8 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
           <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">{isEn ? 'Assessed' : 'Sudah dinilai'}</p>
           <p className="text-sm font-bold text-gray-900">
             {isEn
-              ? `${products.length - metrics.pending} of ${products.length} products (${progress}%)`
-              : `${products.length - metrics.pending} dari ${products.length} produk (${progress}%)`}
+              ? `${assessed.toLocaleString(locale)} of ${metrics.total.toLocaleString(locale)} products (${progress}%)`
+              : `${assessed.toLocaleString(locale)} dari ${metrics.total.toLocaleString(locale)} produk (${progress}%)`}
           </p>
           <div className="mt-1 h-1.5 w-full sm:w-48 bg-gray-100 rounded-full overflow-hidden">
             <div className="h-full bg-[#66000E] transition-all" style={{ width: `${progress}%` }} />
@@ -374,8 +370,8 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder={isEn ? 'Search by product, category, or store...' : 'Cari nama produk, kategori, atau toko...'}
             aria-label={isEn ? 'Search products' : 'Cari produk'}
             className="w-full pl-9 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-[#66000E] focus:bg-white transition-all"
@@ -423,18 +419,18 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
             </p>
             <button
               type="button"
-              onClick={loadAll}
+              onClick={loadPage}
               className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               {isEn ? 'Try again' : 'Coba lagi'}
             </button>
           </div>
-        ) : filtered.length === 0 ? (
+        ) : products.length === 0 ? (
           <div className="py-16 text-center text-gray-400">
             <Package className="w-10 h-10 mx-auto stroke-1 mb-2 opacity-60" />
             <p className="text-sm font-medium text-gray-600">
-              {products.length === 0
+              {metrics.total === 0
                 ? (isEn ? 'Member stores have no products yet' : 'Toko binaan belum memiliki produk')
                 : (isEn ? 'No products match these filters' : 'Tidak ada produk yang sesuai filter')}
             </p>
@@ -454,10 +450,10 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-medium">
-                {filtered.map((p) => {
-                  const c = curations.get(p.id);
+                {products.map((p) => {
+                  const c = p.curation;
                   const status: CurationViewStatus = c?.status || 'pending';
-                  const img = p.imageUrl || p.images?.[0];
+                  const img = p.imageUrl || p.images[0];
                   return (
                     <tr key={p.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="px-4 py-3">
@@ -478,7 +474,7 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5 text-gray-700">
                           <StoreIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                          <span className="truncate max-w-[140px]">{storesById.get(p.storeId)?.name || p.storeId}</span>
+                          <span className="truncate max-w-[140px]">{p.storeName}</span>
                         </div>
                       </td>
                       <td className="px-4 py-3 font-semibold text-gray-900">{formatRupiah(p.price)}</td>
@@ -500,7 +496,10 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                           {c?.note || '—'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{formatDate(c?.curatedAt)}</td>
+                      <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
+                        {formatDate(c?.curatedAt)}
+                        {c?.curatedByName && <span className="block text-[10px] text-gray-400">{c.curatedByName}</span>}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
@@ -524,6 +523,40 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && !loadError && total > PAGE_SIZE && (
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-gray-100 text-xs text-gray-600">
+            <span>
+              {isEn
+                ? `${(page * PAGE_SIZE + 1).toLocaleString(locale)}–${Math.min(total, (page + 1) * PAGE_SIZE).toLocaleString(locale)} of ${total.toLocaleString(locale)} products`
+                : `${(page * PAGE_SIZE + 1).toLocaleString(locale)}–${Math.min(total, (page + 1) * PAGE_SIZE).toLocaleString(locale)} dari ${total.toLocaleString(locale)} produk`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage((n) => Math.max(0, n - 1))}
+                disabled={page === 0}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-200 hover:bg-gray-50 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                aria-label={isEn ? 'Previous page' : 'Halaman sebelumnya'}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                {isEn ? 'Previous' : 'Sebelumnya'}
+              </button>
+              <span className="px-1 text-gray-500">
+                {isEn ? `Page ${page + 1} of ${pageCount}` : `Halaman ${page + 1} dari ${pageCount}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((n) => Math.min(pageCount - 1, n + 1))}
+                disabled={page >= pageCount - 1}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-200 hover:bg-gray-50 cursor-pointer disabled:opacity-40 disabled:cursor-default"
+                aria-label={isEn ? 'Next page' : 'Halaman berikutnya'}
+              >
+                {isEn ? 'Next' : 'Berikutnya'}
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -569,7 +602,7 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                 <div className="min-w-0 text-xs space-y-0.5">
                   <p className="text-sm font-semibold text-gray-900">{selected.name}</p>
                   <p className="text-gray-500">
-                    {storesById.get(selected.storeId)?.name || selected.storeId} · {selected.category}
+                    {selected.storeName} · {selected.category}
                   </p>
                   <p className="text-gray-700">
                     <span className="font-semibold">{formatRupiah(selected.price)}</span>
@@ -713,7 +746,10 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
                           {curationStatusLabel(h.status, isEn)}
                           {h.isFeatured ? (isEn ? ' · community pick' : ' · unggulan') : ''}
                         </span>
-                        <span className="text-gray-400">{formatDate(h.createdAt)}</span>
+                        <span className="text-gray-400">
+                          {formatDate(h.createdAt)}
+                          {h.curatedByName ? ` · ${h.curatedByName}` : ''}
+                        </span>
                         {h.note && <span className="w-full text-gray-600">{h.note}</span>}
                       </li>
                     ))}
@@ -724,16 +760,42 @@ export const AdminCurationTab: React.FC<AdminCurationTabProps> = ({
 
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 p-4 border-t border-gray-100">
               <div>
-                {canCurate && selectedCuration && (
+                {canCurate && selectedCuration && !confirmReset && (
                   <button
                     type="button"
-                    onClick={handleReset}
+                    onClick={() => setConfirmReset(true)}
                     disabled={saving}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg text-gray-600 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     {isEn ? 'Clear assessment' : 'Batalkan penilaian'}
                   </button>
+                )}
+                {canCurate && selectedCuration && confirmReset && (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-gray-700">
+                      {isEn
+                        ? 'Clear this assessment? The product goes back to "Not assessed".'
+                        : 'Batalkan penilaian ini? Produk kembali "Belum dinilai".'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleReset}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {isEn ? 'Yes, clear' : 'Ya, batalkan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      disabled={saving}
+                      className="px-2.5 py-1.5 font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer disabled:opacity-50"
+                    >
+                      {isEn ? 'Keep' : 'Tidak jadi'}
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="flex gap-2 justify-end">

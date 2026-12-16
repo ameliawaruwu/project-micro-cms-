@@ -18,7 +18,8 @@ import { useLanguage } from '../../contexts/LanguageContext';
 
 interface NotificationBellProps {
   /** Dipanggil saat notifikasi diklik: tab tujuan & toko terkait (bila ada). */
-  onNavigate?: (link: string, storeId: string | null) => void;
+  /** Notifikasi lengkap (argumen ke-3, opsional) untuk tujuan yang butuh data, mis. post_id Portal. */
+  onNavigate?: (link: string, storeId: string | null, notification?: AppNotification) => void;
 }
 
 const POLL_MS = 45_000;
@@ -117,7 +118,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
       notificationService.markRead([n.id]);
     }
     setOpen(false);
-    if (n.link) onNavigate?.(n.link, n.storeId);
+    if (n.link) onNavigate?.(n.link, n.storeId, n);
   };
 
   const removeItem = async (e: React.MouseEvent, id: number) => {

@@ -3,6 +3,7 @@ import { User, Settings } from 'lucide-react';
 import { LanguageSwitchButton } from '../../../contexts/LanguageContext';
 import { AdminTab, AdminNavItem } from '../types';
 import { NotificationBell } from '../../../components/common/NotificationBell';
+import type { AppNotification } from '../../../services/notificationService';
 
 interface AdminHeaderProps {
   activeTab: AdminTab;
@@ -13,7 +14,7 @@ interface AdminHeaderProps {
   activeAdminAvatar?: string;
   onOpenProfile?: () => void;
   /** Klik notifikasi: tab tujuan & toko terkait. */
-  onNotificationNavigate?: (link: string, storeId: string | null) => void;
+  onNotificationNavigate?: (link: string, storeId: string | null, notification?: AppNotification) => void;
 }
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({
