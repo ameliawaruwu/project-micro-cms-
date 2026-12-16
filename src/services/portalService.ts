@@ -102,7 +102,11 @@ export const portalRoleLabel = (role: PortalRole | 'other', isEn: boolean): stri
   return isEn ? 'Staff' : 'Staf';
 };
 
-export const portalErrorText = (code: PortalErrorCode, isEn: boolean): string => {
+/** `context: 'comment'` memakai kalimat untuk komentar (mis. batas laju komentar). */
+export const portalErrorText = (code: PortalErrorCode, isEn: boolean, context: 'post' | 'comment' = 'post'): string => {
+  if (code === 'rate_limited' && context === 'comment') {
+    return isEn ? 'Too many comments. Please try again later.' : 'Terlalu banyak komentar. Coba lagi nanti.';
+  }
   switch (code) {
     case 'forbidden':
       return isEn ? 'You are not allowed to do this.' : 'Anda tidak berwenang melakukan tindakan ini.';

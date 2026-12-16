@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessagesSquare,
   Plus,
@@ -48,6 +48,8 @@ interface Props {
 type KindFilter = 'all' | PortalPostKind;
 
 const PAGE_SIZE = 20;
+/** Jeda pengecekan postingan baru. */
+const PORTAL_REFRESH_MS = 60_000;
 
 const KIND_STYLE: Record<PortalPostKind, { badge: string; icon: typeof Megaphone }> = {
   announcement: { badge: 'bg-[#66000E]/10 text-[#66000E] border-[#66000E]/20', icon: Megaphone },
@@ -103,6 +105,7 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
       setRole(res.role);
       setPosts(res.posts);
       setHasMore(res.posts.length >= PAGE_SIZE);
+      setNewCount(0);
     } catch (err) {
       console.error('[AdminPortalTab] load error:', err);
       const code = errCode(err);
@@ -111,6 +114,36 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
       setLoading(false);
     }
   };
+
+  // Cek postingan baru berkala (tanpa mengganti daftar yang sedang dibaca): tampilkan
+  // penanda "N postingan baru" yang bisa diklik. Berhenti saat tab browser tersembunyi
+  // atau form terbuka; juga dicek saat jendela kembali difokuskan.
+  const [newCount, setNewCount] = useState(0);
+  const postsRef = useRef<PortalPost[]>([]);
+  postsRef.current = posts;
+  useEffect(() => {
+    if (loading || loadError) return;
+    let stopped = false;
+    const check = async () => {
+      if (stopped || document.hidden || formOpen) return;
+      try {
+        const res = await portalService.listPosts({ kind: kindFilter === 'all' ? undefined : kindFilter, limit: PAGE_SIZE });
+        if (stopped) return;
+        const known = new Set(postsRef.current.map((p) => p.id));
+        const newest = postsRef.current.reduce((max, p) => (p.createdAt > max ? p.createdAt : max), '');
+        setNewCount(res.posts.filter((p) => !known.has(p.id) && p.createdAt > newest).length);
+      } catch {
+        // Diam saja: pengecekan berikutnya akan mencoba lagi.
+      }
+    };
+    const timer = window.setInterval(check, PORTAL_REFRESH_MS);
+    window.addEventListener('focus', check);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [loading, loadError, kindFilter, formOpen]);
 
   useEffect(() => {
     load(kindFilter);
@@ -311,7 +344,7 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
       setDrafts((m) => ({ ...m, [postId]: '' }));
       await loadThread(postId);
     } catch (err) {
-      notify(portalErrorText(errCode(err), isEn));
+      notify(portalErrorText(errCode(err), isEn, 'comment'));
     } finally {
       setSendingComment(null);
     }
@@ -413,6 +446,19 @@ export const AdminPortalTab: React.FC<Props> = ({ currentUser, language = 'id', 
           </button>
         ))}
       </div>
+
+      {newCount > 0 && !loading && (
+        <button
+          type="button"
+          onClick={() => load()}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#66000E]/20 bg-[#66000E]/5 text-xs font-semibold text-[#66000E] hover:bg-[#66000E]/10 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          {isEn
+            ? `${newCount} new post${newCount > 1 ? 's' : ''}. Show`
+            : `${newCount} postingan baru. Tampilkan`}
+        </button>
+      )}
 
       {/* Daftar postingan */}
       {loading ? (
