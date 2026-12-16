@@ -16,7 +16,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { pool, safeIdentifier } from './publicApiController';
-import { sendMail, MailerNotConfiguredError } from './mailer';
+import { sendMail, MailerNotConfiguredError, RecipientUndeliverableError } from './mailer';
 import {
   requireGovernance,
   fail,
@@ -173,6 +173,7 @@ export async function confirmDirectAction(scope: GovScope, token: string): Promi
         emailed = true;
       } catch (err: any) {
         if (err instanceof MailerNotConfiguredError) throw new ActionError(503, 'mailer_not_configured', 'SMTP belum dikonfigurasi.');
+        if (err instanceof RecipientUndeliverableError) throw new ActionError(422, 'email_undeliverable', 'Alamat email merchant tidak bisa menerima email.');
         console.error('[agent action] email gagal:', err?.message);
         throw new ActionError(502, 'email_failed', 'Email gagal dikirim.');
       }
@@ -290,6 +291,7 @@ export async function emailReportToUser(userId: string, report: GovernanceReport
     await sendMail(email, `[LapakQ] ${reportTitle(report, isEn)}`, reportEmailHtml(report, isEn, APP_URL()));
   } catch (err: any) {
     if (err instanceof MailerNotConfiguredError) throw new ActionError(503, 'mailer_not_configured', 'SMTP belum dikonfigurasi.');
+    if (err instanceof RecipientUndeliverableError) throw new ActionError(422, 'email_undeliverable', 'Alamat email akun tidak bisa menerima email.');
     console.error('[report] email gagal:', err?.message);
     throw new ActionError(502, 'email_failed', 'Email gagal dikirim.');
   }

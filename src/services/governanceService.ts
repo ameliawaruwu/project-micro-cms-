@@ -50,6 +50,7 @@ export function governanceErrorText(err: unknown, isEn: boolean): string {
     mailer_not_configured: ['Email server (SMTP) belum dikonfigurasi.', 'The email server (SMTP) is not configured.'],
     email_failed: ['Email gagal dikirim. Coba lagi nanti.', 'The email could not be sent. Please try later.'],
     no_email: ['Akun Anda tidak punya alamat email.', 'Your account has no email address.'],
+    email_undeliverable: ['Alamat email tujuan tidak bisa menerima email (domainnya tidak punya mail server). Ganti ke alamat email yang aktif.', 'The destination address cannot receive email (its domain has no mail server). Use an active email address.'],
   };
   const hit = map[code];
   if (hit) return isEn ? hit[1] : hit[0];

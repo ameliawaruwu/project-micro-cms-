@@ -340,6 +340,8 @@ async function jobDailyReport() {
     try {
       await emailReportToUser(a.id, report, a.lang === 'en');
     } catch (err: any) {
+      // Alamat tanpa mail server (mis. domain tanpa MX) dilewati diam-diam; notifikasi in-app/push tetap terkirim.
+      if (err?.code === 'email_undeliverable') continue;
       console.error('[notif-job] email laporan harian gagal:', err?.code || err?.message);
     }
   }
