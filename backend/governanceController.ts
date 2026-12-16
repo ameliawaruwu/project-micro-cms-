@@ -301,11 +301,22 @@ export async function listApprovals(scope: GovScope): Promise<QueueItem[]> {
 
 function canExecuteProposal(scope: GovScope, actionType: string): boolean {
   if (scope.isAdmin) return true;
-  if (actionType === 'escalate_ticket') return false;
+  if (actionType === 'escalate_ticket' || actionType === 'queue_decision') return false;
   return scope.isLead;
 }
 
-export const PROPOSAL_ACTIONS = ['suspend_store', 'reactivate_store', 'escalate_ticket', 'notify_merchant'] as const;
+export const PROPOSAL_ACTIONS = ['suspend_store', 'reactivate_store', 'escalate_ticket', 'notify_merchant', 'queue_decision'] as const;
+
+/** Keputusan antrean yang boleh dijalankan lewat usulan agen (dicek lagi saat eksekusi). */
+const AGENT_QUEUE_DECISIONS: Record<string, QueueAction[]> = {
+  domain_request: ['approve', 'reject'],
+  join_request: ['approve', 'reject'],
+  withdrawal: ['reject'],
+  ticket: ['approve'],
+};
+const NO_DEPS: Deps = {
+  confirmSubscriptionPayment: async () => ({ paid: false, message: 'Tidak tersedia lewat usulan agen.' }),
+};
 export type ProposalAction = (typeof PROPOSAL_ACTIONS)[number];
 
 /** Patch cache permintaan domain di theme_settings.domainRequest (dipakai UI merchant lama). */
@@ -508,6 +519,25 @@ async function decideProposal(scope: GovScope, id: string, action: QueueAction, 
   if (p.store_id && !(await storeInScope(scope, p.store_id))) throw new DecisionError(403, 'forbidden', 'Toko di luar cakupan Anda.');
 
   try {
+    if (p.action_type === 'queue_decision') {
+      // Jalankan keputusan antrean dengan logika yang sama seperti tombol manual.
+      const qt = String(p.payload?.queue_type || '') as QueueType;
+      const decision = String(p.payload?.decision || '') as QueueAction;
+      const itemId = String(p.payload?.item_id || '');
+      const note = String(p.payload?.note || '').trim().slice(0, 1000);
+      if (!AGENT_QUEUE_DECISIONS[qt]?.includes(decision) || !/^[A-Za-z0-9_-]{1,80}$/.test(itemId) || note.length < 5) {
+        throw new DecisionError(400, 'invalid_action', 'Isi usulan tidak valid.');
+      }
+      const out = await decide(scope, qt, itemId, decision, note, NO_DEPS);
+      await withAuditTx(actor, reason, 'agent', async (c) => {
+        await c.query(
+          `UPDATE admin_agent_proposals SET status = 'executed', decided_by = $2, decided_at = now(), decision_reason = $3, result = $4::jsonb
+            WHERE id = $1 AND status = 'pending'`,
+          [id, actor, reason, JSON.stringify({ queue_type: qt, item_id: itemId, decision, status: out.status })]
+        );
+      });
+      return { status: 'executed' };
+    }
     return await withAuditTx(actor, reason, 'agent', async (c) => {
       let result: Record<string, unknown> = {};
       switch (p.action_type as ProposalAction) {

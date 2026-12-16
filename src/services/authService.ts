@@ -1,4 +1,5 @@
 import { User, Merchant, Store } from '../types';
+import { pushService } from './pushService';
 import { storeService } from './storeService';
 import { productService } from './productService';
 import { supabase, setSessionToken } from './supabaseClient';
@@ -827,6 +828,8 @@ class AuthService {
   }
 
   async logout(): Promise<void> {
+    // Lepas perangkat Web Push dari akun ini (butuh sesi, jadi sebelum sesi dihapus).
+    await pushService.detachOnLogout();
     // ── Bersihkan cache toko milik user yang sedang logout ──────────────────────
     // Ini mencegah user berikutnya melihat store/produk dari user yang baru logout.
     try {

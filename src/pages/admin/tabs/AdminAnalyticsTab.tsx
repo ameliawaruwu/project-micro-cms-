@@ -8,6 +8,8 @@ interface Props {
   isEn: boolean;
   isSubAdmin: boolean;
   communityName?: string;
+  /** Ditampilkan sebagai bagian Dashboard (judul bagian, bukan judul halaman). */
+  embedded?: boolean;
 }
 
 const compactRp = (v: number, isEn: boolean) => {
@@ -101,7 +103,7 @@ const Delta: React.FC<{ cur: number; prev: number; isEn: boolean }> = ({ cur, pr
   );
 };
 
-export const AdminAnalyticsTab: React.FC<Props> = ({ isEn, isSubAdmin, communityName }) => {
+export const AdminAnalyticsTab: React.FC<Props> = ({ isEn, isSubAdmin, communityName, embedded = false }) => {
   const [days, setDays] = useState(30);
   const [bucket, setBucket] = useState<'week' | 'month'>('week');
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -145,12 +147,23 @@ export const AdminAnalyticsTab: React.FC<Props> = ({ isEn, isSubAdmin, community
 
   return (
     <div className="space-y-4">
-      <div className="pb-3 border-b border-[#E5E0DD] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          embedded ? 'pt-4 mt-2 border-t border-[#E5E0DD]' : 'pb-3 border-b border-[#E5E0DD]'
+        }`}
+      >
         <div>
-          <h1 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] tracking-tight flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[#66000E]" />
-            <span>{isEn ? 'Ecosystem Analytics' : 'Analitik Ekosistem'}</span>
-          </h1>
+          {embedded ? (
+            <h2 className="text-base font-semibold text-[#1F1F1F] tracking-tight flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#66000E]" />
+              <span>{isEn ? 'Ecosystem Analytics' : 'Analitik Ekosistem'}</span>
+            </h2>
+          ) : (
+            <h1 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] tracking-tight flex items-center gap-2.5">
+              <BarChart3 className="w-5 h-5 text-[#66000E]" />
+              <span>{isEn ? 'Ecosystem Analytics' : 'Analitik Ekosistem'}</span>
+            </h1>
+          )}
           <p className="text-xs text-gray-500 mt-0.5">
             {isSubAdmin
               ? isEn

@@ -10,11 +10,15 @@ import {
   UserPlus,
   CheckCheck,
   X,
+  Settings,
+  FileText,
 } from 'lucide-react';
 import { SupportAgentIcon } from './icons/SupportAgentIcon';
 import { notificationService, AppNotification } from '../../services/notificationService';
 import { notificationText } from '../../utils/notificationText';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { NotificationSettingsModal } from './NotificationSettingsModal';
+import { pushService } from '../../services/pushService';
 
 interface NotificationBellProps {
   /** Dipanggil saat notifikasi diklik: tab tujuan & toko terkait (bila ada). */
@@ -25,9 +29,11 @@ interface NotificationBellProps {
 const POLL_MS = 45_000;
 
 const iconFor = (type: string) => {
+  if (type === 'daily_report') return FileText;
   if (type.startsWith('order_paid') || type.startsWith('withdrawal')) return Wallet;
   if (type.startsWith('order')) return ShoppingBag;
-  if (type.startsWith('product')) return Package;
+  if (type.startsWith('product') || type.startsWith('stock')) return Package;
+  if (type.startsWith('subscription')) return Receipt;
   if (type.startsWith('community_invoice')) return Receipt;
   if (type.startsWith('community') || type.startsWith('join_request')) return Users;
   if (type.startsWith('ticket')) return SupportAgentIcon;
@@ -51,8 +57,9 @@ const timeAgo = (iso: string, isEn: boolean) => {
 };
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }) => {
-  const { isEn } = useLanguage();
+  const { isEn, language } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -76,6 +83,45 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refresh]);
+
+  // Push masuk saat tab terbuka → lonceng langsung dimuat ulang (tanpa menunggu polling).
+  useEffect(() => {
+    if (!pushService.isSupported()) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'lapakq-notification') refresh();
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [refresh]);
+
+  // Push aktif otomatis setelah login: perangkat didaftarkan tanpa langkah manual.
+  // Bila browser mewajibkan ketukan pengguna untuk dialog izin, dialog diminta pada
+  // ketukan/tombol pertama di halaman. Pengguna tetap bisa mematikannya di pengaturan.
+  useEffect(() => {
+    let alive = true;
+    let cleanup = () => {};
+    const lang = language === 'en' ? 'en' : 'id';
+    pushService.autoEnable(lang).then((result) => {
+      if (!alive || result !== 'needs_gesture') return;
+      const onGesture = () => {
+        cleanup();
+        // Dialog izin dipanggil langsung di dalam ketukan (syarat Firefox/Safari).
+        Notification.requestPermission()
+          .then((p) => (p === 'granted' ? pushService.autoEnable(lang) : undefined))
+          .catch(() => undefined);
+      };
+      window.addEventListener('pointerdown', onGesture, { once: true });
+      window.addEventListener('keydown', onGesture, { once: true });
+      cleanup = () => {
+        window.removeEventListener('pointerdown', onGesture);
+        window.removeEventListener('keydown', onGesture);
+      };
+    });
+    return () => {
+      alive = false;
+      cleanup();
+    };
+  }, [language]);
 
   useEffect(() => {
     if (!open) return;
@@ -152,6 +198,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
         <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white border border-[#E5E0DD] rounded-xl shadow-lg z-50 overflow-hidden">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[#E5E0DD]">
             <p className="text-xs font-bold text-[#241A1A]">{isEn ? 'Notifications' : 'Notifikasi'}</p>
+            <div className="flex items-center gap-2">
             {unread > 0 && (
               <button
                 type="button"
@@ -162,6 +209,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
                 {isEn ? 'Mark all read' : 'Tandai semua dibaca'}
               </button>
             )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="p-1 rounded-md text-[#706866] hover:text-[#66000E] hover:bg-[#FAF7F7] cursor-pointer"
+                aria-label={isEn ? 'Notification settings' : 'Pengaturan notifikasi'}
+                title={isEn ? 'Notification settings' : 'Pengaturan notifikasi'}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="max-h-[min(24rem,70vh)] overflow-y-auto">
@@ -225,6 +285,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate }
           </div>
         </div>
       )}
+      <NotificationSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 };

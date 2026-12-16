@@ -1,5 +1,5 @@
 import React from 'react';
-import { User, Settings } from 'lucide-react';
+import { User, Settings, Bot } from 'lucide-react';
 import { LanguageSwitchButton } from '../../../contexts/LanguageContext';
 import { AdminTab, AdminNavItem } from '../types';
 import { NotificationBell } from '../../../components/common/NotificationBell';
@@ -15,6 +15,9 @@ interface AdminHeaderProps {
   onOpenProfile?: () => void;
   /** Klik notifikasi: tab tujuan & toko terkait. */
   onNotificationNavigate?: (link: string, storeId: string | null, notification?: AppNotification) => void;
+  /** Panel Asisten AI di sisi kanan. */
+  assistantOpen?: boolean;
+  onToggleAssistant?: () => void;
 }
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({
@@ -26,6 +29,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   activeAdminAvatar,
   onOpenProfile,
   onNotificationNavigate,
+  assistantOpen = false,
+  onToggleAssistant,
 }) => {
   const initials = (activeAdminName || 'A')
     .split(' ')
@@ -42,6 +47,26 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
       <div className="flex items-center gap-3 shrink-0">
         {/* Language Switcher Button */}
         <LanguageSwitchButton compact />
+
+        {onToggleAssistant && (
+          <button
+            type="button"
+            onClick={onToggleAssistant}
+            aria-pressed={assistantOpen}
+            aria-label={language === 'en' ? 'AI Assistant' : 'Asisten AI'}
+            title={
+              assistantOpen
+                ? language === 'en' ? 'Close AI Assistant' : 'Tutup Asisten AI'
+                : language === 'en' ? 'Open AI Assistant' : 'Buka Asisten AI'
+            }
+            className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer min-h-[32px] ${
+              assistantOpen ? 'bg-[#66000E] text-white' : 'text-[#66000E] hover:bg-[#66000E]/5 border border-[#66000E]/20'
+            }`}
+          >
+            <Bot className="w-4 h-4" />
+            <span className="hidden sm:inline">{language === 'en' ? 'AI Assistant' : 'Asisten AI'}</span>
+          </button>
+        )}
 
         <NotificationBell onNavigate={onNotificationNavigate} />
 

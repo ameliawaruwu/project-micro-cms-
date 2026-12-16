@@ -156,7 +156,26 @@ export const PROPOSAL_LABELS: Record<string, Pair> = {
   reactivate_store: ['Aktifkan kembali toko', 'Reactivate store'],
   escalate_ticket: ['Eskalasi tiket (prioritas tinggi)', 'Escalate ticket (high priority)'],
   notify_merchant: ['Kirim pesan ke merchant', 'Message the merchant'],
+  queue_decision: ['Keputusan antrean', 'Queue decision'],
 };
+
+const DECISION_LABELS: Record<string, Pair> = {
+  'domain_request:approve': ['Setujui permintaan domain', 'Approve domain request'],
+  'domain_request:reject': ['Tolak permintaan domain', 'Reject domain request'],
+  'join_request:approve': ['Setujui permintaan gabung komunitas', 'Approve community join request'],
+  'join_request:reject': ['Tolak permintaan gabung komunitas', 'Reject community join request'],
+  'withdrawal:reject': ['Tolak pencairan dana', 'Reject payout'],
+  'ticket:approve': ['Selesaikan tiket', 'Resolve ticket'],
+};
+
+/** Label usulan agen; untuk queue_decision memakai jenis antrean + keputusannya. */
+export function proposalLabel(actionType: string, payload: Record<string, any> | undefined, isEn: boolean): string {
+  if (actionType === 'queue_decision' && payload) {
+    const hit = DECISION_LABELS[`${payload.queue_type}:${payload.decision}`];
+    if (hit) return pick(hit, isEn);
+  }
+  return pick(PROPOSAL_LABELS[actionType] || [actionType, actionType], isEn);
+}
 
 export function queueTitle(i: QueueItem, isEn: boolean): string {
   const d = i.data || {};
@@ -173,7 +192,7 @@ export function queueTitle(i: QueueItem, isEn: boolean): string {
     case 'join_request':
       return d.communityName || '';
     case 'agent_proposal':
-      return pick(PROPOSAL_LABELS[d.actionType] || [d.actionType, d.actionType], isEn) + (d.ticketNumber ? ` · ${d.ticketNumber}` : '');
+      return proposalLabel(d.actionType, d.payload, isEn) + (d.ticketNumber ? ` · ${d.ticketNumber}` : '');
   }
 }
 
@@ -281,5 +300,9 @@ export const TOOL_LABELS: Record<string, Pair> = {
   get_payment_summary: ['Rekonsiliasi pembayaran', 'Payment reconciliation'],
   get_ticket_stats: ['Statistik tiket', 'Ticket stats'],
   propose_action: ['Usulan tindakan', 'Action proposal'],
+  get_ticket_detail: ['Isi tiket', 'Ticket detail'],
+  draft_merchant_message: ['Draf pesan merchant', 'Merchant message draft'],
+  draft_ticket_reply: ['Draf balasan tiket', 'Ticket reply draft'],
+  generate_report: ['Laporan ringkasan', 'Summary report'],
 };
 export const toolLabel = (name: string, isEn: boolean) => pick(TOOL_LABELS[name] || [name, name], isEn);

@@ -14,7 +14,6 @@ import {
   UserCog,
   ClipboardCheck,
   History,
-  BarChart3,
   Bot,
   BadgeCheck,
   MessagesSquare,
@@ -50,12 +49,11 @@ import { AdminCommunityMembersTab } from './tabs/AdminCommunityMembersTab';
 import { AdminApprovalQueueTab } from './tabs/AdminApprovalQueueTab';
 import { AdminAuditLogTab } from './tabs/AdminAuditLogTab';
 import { AdminAnalyticsTab } from './tabs/AdminAnalyticsTab';
-import { AdminAgentTab } from './tabs/AdminAgentTab';
 import { AdminCurationTab } from './tabs/AdminCurationTab';
 import { AdminShoppingAssistantTab } from './tabs/AdminShoppingAssistantTab';
 import { ShoppingAssistantPanel } from './components/ShoppingAssistantPanel';
 import { AdminPortalTab } from './tabs/AdminPortalTab';
-import { GovernanceAnomalyPanel } from './components/GovernanceAnomalyPanel';
+import { AdminAgentPanel } from './components/AdminAgentPanel';
 import { governanceService } from '../../services/governanceService';
 import { TicketRequesterPanel } from '../../components/tickets/TicketRequesterPanel';
 import { ticketService } from '../../services/ticketService';
@@ -121,6 +119,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setDetailStoreId(null);
     setActiveTab(tab);
   }, []);
+  // Asisten AI: panel kanan yang bisa dibuka/ditutup di semua halaman admin.
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(() => {
+    try {
+      return initialRoute?.tab === 'ai-assistant' || localStorage.getItem('lapakq_gov_agent_open') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('lapakq_gov_agent_open', assistantOpen ? '1' : '0');
+    } catch {}
+  }, [assistantOpen]);
   const openStoreDetail = React.useCallback((storeId: string) => {
     setActiveTab('stores');
     setDetailStoreId(storeId);
@@ -166,7 +177,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // - Sub Admin Utama: Dashboard, Kelola Toko Binaan (suspend/aktifkan), Halaman Komunitas, Anggota Komunitas
   // - Sub Admin Produk: Dashboard, Data Toko Binaan (lihat saja), Produk (tambah & nonaktifkan), Anggota Komunitas (lihat saja)
   useEffect(() => {
-    // Modul Komunitas: Kurasi Produk & Asisten Belanja untuk kedua sub-admin. Menu Modul Pengelola
+    // Analitik kini bagian dari Dashboard; Asisten AI Pengelola menjadi panel kanan (URL lama tetap dikenali).
+    if (activeTab === 'analytics' || activeTab === 'ai-assistant') {
+      if (activeTab === 'ai-assistant' && !isSubAdmin) setAssistantOpen(true);
+      setActiveTab('overview');
+      return;
+    }
+    // Modul Komunitas: Kurasi Produk, Portal & Asisten Belanja untuk kedua sub-admin. Menu Modul Pengelola
     // (analitik, antrean, log audit, asisten AI pengelola) hanya untuk super admin.
     const isCommunityModuleTab = activeTab === 'curation' || activeTab === 'shopping-assistant' || activeTab === 'portal';
     if (isSubAdminUmum) {
@@ -777,7 +794,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       ]
     : [
         { id: 'overview', label: language === 'en' ? 'Dashboard' : 'Dashboard', icon: LayoutDashboard },
-        { id: 'analytics', label: language === 'en' ? 'Ecosystem Analytics' : 'Analitik Ekosistem', icon: BarChart3 },
         {
           id: 'approvals',
           label: language === 'en' ? 'Approval Queue' : 'Antrean Persetujuan',
@@ -819,7 +835,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         },
         { id: 'transactions', label: language === 'en' ? 'Transaction Logs' : 'Log Transaksi', icon: Receipt },
         { id: 'audit-log', label: language === 'en' ? 'Audit Log' : 'Log Audit', icon: History },
-        { id: 'ai-assistant', label: language === 'en' ? 'AI Assistant' : 'Asisten AI', icon: Bot },
         { id: 'settings', label: language === 'en' ? 'System Settings' : 'Pengaturan Sistem', icon: SettingsIcon },
       ];
 
@@ -858,7 +873,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           activeAdminEmail={activeAdminEmail}
           activeAdminAvatar={activeAdminAvatar}
           onOpenProfile={() => setIsProfileModalOpen(true)}
+          assistantOpen={assistantOpen}
+          onToggleAssistant={isSubAdmin ? undefined : () => setAssistantOpen((v) => !v)}
           onNotificationNavigate={(link, _storeId, notification) => {
+            if (link === 'analytics') return selectTab('overview');
             const target = navItems.find((item) => item.id === link);
             if (!target) return;
             if (target.id === 'portal') {
@@ -870,7 +888,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         />
 
         {/* Dynamic Content (Scrollable) */}
-        <main className="flex-1 flex flex-col *:shrink-0 overflow-y-auto p-4 sm:p-6 space-y-4 w-full">
+        <div className="flex-1 flex min-h-0">
+        <main className="flex-1 min-w-0 flex flex-col *:shrink-0 overflow-y-auto p-4 sm:p-6 space-y-4 w-full">
           {activeTab === 'overview' && (
             <AdminOverviewTab
               stats={isSubAdmin ? activeStatsForAdmin : stats}
@@ -888,11 +907,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {activeTab === 'overview' && !isSubAdmin && (
-            <GovernanceAnomalyPanel isEn={isEn} limit={5} onOpenAll={() => selectTab('analytics')} />
-          )}
-
-          {activeTab === 'analytics' && !isSubAdmin && (
-            <AdminAnalyticsTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
+            <AdminAnalyticsTab embedded isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
           )}
 
           {activeTab === 'approvals' && !isSubAdmin && (
@@ -910,10 +925,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {activeTab === 'audit-log' && !isSubAdmin && (
             <AdminAuditLogTab isEn={isEn} isSubAdmin={isSubAdmin} communityName={loggedInUser?.communityName} />
-          )}
-
-          {activeTab === 'ai-assistant' && !isSubAdmin && (
-            <AdminAgentTab isEn={isEn} language={isEn ? 'en' : 'id'} isSubAdmin={isSubAdmin} onNavigate={selectTab} />
           )}
 
           {activeTab === 'curation' && (isSubAdminUmum || isSubAdminProduk) && (
@@ -1142,6 +1153,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }
           />
         </main>
+
+        {assistantOpen && !isSubAdmin && (
+          <aside
+            className="fixed inset-0 z-40 bg-white flex flex-col sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[400px] sm:shadow-2xl sm:border-l sm:border-gray-200 lg:static lg:z-auto lg:shadow-none lg:w-[380px] xl:w-[420px] shrink-0"
+            aria-label={isEn ? 'AI Assistant' : 'Asisten AI'}
+          >
+            <AdminAgentPanel
+              isEn={isEn}
+              language={isEn ? 'en' : 'id'}
+              isSubAdmin={isSubAdmin}
+              onNavigate={selectTab}
+              onClose={() => setAssistantOpen(false)}
+            />
+          </aside>
+        )}
+        </div>
       </div>
 
       {/* MODUL KOMUNITAS: Asisten Belanja sebagai panel geser untuk kedua sub-admin */}

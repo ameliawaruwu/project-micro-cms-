@@ -1,5 +1,6 @@
 import { formatRupiah } from './formatters';
 import type { AppNotification } from '../services/notificationService';
+import { ANOMALY_TITLES, PROPOSAL_LABELS, QUEUE_TYPE_LABELS } from '../pages/admin/governanceText';
 
 /**
  * Teks notifikasi dua bahasa. Database menyimpan `type` + `data` (parameter
@@ -198,6 +199,66 @@ export const notificationText = (n: AppNotification, isEn: boolean): Text => {
               (note ? `. Catatan: ${note}` : '.'),
           };
     }
+    case 'order_cancelled':
+      return isEn
+        ? { title: `Order cancelled ${str(d.order_number, '')}`.trim(), body: d.expired ? `The ${money(d.amount)} order was cancelled because it was not paid in time.` : `The ${money(d.amount)} order was cancelled.` }
+        : { title: `Pesanan dibatalkan ${str(d.order_number, '')}`.trim(), body: d.expired ? `Pesanan sebesar ${money(d.amount)} dibatalkan karena tidak dibayar tepat waktu.` : `Pesanan sebesar ${money(d.amount)} dibatalkan.` };
+    case 'stock_low':
+      return isEn
+        ? { title: 'Low stock', body: `"${str(d.product)}" has ${str(d.stock, '0')} left. Restock soon.` }
+        : { title: 'Stok hampir habis', body: `"${str(d.product)}" tersisa ${str(d.stock, '0')}. Segera tambah stok.` };
+    case 'stock_out':
+      return isEn
+        ? { title: 'Out of stock', body: `"${str(d.product)}" is out of stock. Buyers cannot order it until you restock.` }
+        : { title: 'Stok habis', body: `"${str(d.product)}" kehabisan stok. Pembeli tidak bisa memesan sampai stok ditambah.` };
+    case 'subscription_expiring':
+      return isEn
+        ? { title: 'Your plan is about to expire', body: `${str(d.plan, 'Your plan')} for "${str(d.store)}" ends in ${str(d.days, '?')} day(s). Renew it to keep its features.` }
+        : { title: 'Paket langganan segera berakhir', body: `${str(d.plan, 'Paket')} untuk "${str(d.store)}" berakhir dalam ${str(d.days, '?')} hari. Perpanjang agar fiturnya tetap aktif.` };
+    case 'community_order_paid':
+      return isEn
+        ? { title: 'Paid order at a member store', body: `${str(d.store)} · ${str(d.order_number, '')} · ${money(d.amount)}` }
+        : { title: 'Pesanan lunas di toko binaan', body: `${str(d.store)} · ${str(d.order_number, '')} · ${money(d.amount)}` };
+    case 'community_ticket_new':
+      return isEn
+        ? { title: `New ticket from a member store ${str(d.ticket_number, '')}`.trim(), body: `${str(d.store)}: ${str(d.subject)}` }
+        : { title: `Tiket baru dari toko binaan ${str(d.ticket_number, '')}`.trim(), body: `${str(d.store)}: ${str(d.subject)}` };
+    case 'community_anomaly':
+    case 'anomaly_high': {
+      const t = ANOMALY_TITLES[str(d.code, '')];
+      const label = t ? (isEn ? t[1] : t[0]) : str(d.code);
+      return isEn
+        ? { title: d.severity === 'high' ? 'High-severity governance alert' : 'Governance alert in your community', body: `${label} · ${str(d.store, 'platform')}` }
+        : { title: d.severity === 'high' ? 'Peringatan tata kelola tingkat tinggi' : 'Peringatan tata kelola di komunitas Anda', body: `${label} · ${str(d.store, 'platform')}` };
+    }
+    case 'approval_overdue': {
+      const t = (QUEUE_TYPE_LABELS as Record<string, [string, string] | undefined>)[str(d.queue_type, '')];
+      const label = t ? (isEn ? t[1] : t[0]) : str(d.queue_type);
+      return isEn
+        ? { title: 'Approval queue item is overdue', body: `${label} · ${str(d.subject)} has passed its ${str(d.sla_hours, '?')}-hour target.` }
+        : { title: 'Antrean persetujuan melewati batas waktu', body: `${label} · ${str(d.subject)} melewati target ${str(d.sla_hours, '?')} jam.` };
+    }
+    case 'daily_report':
+      return isEn
+        ? {
+            title: 'Daily governance report',
+            body: `Last 24 h: ${str(d.orders, '0')} orders, ${money(d.gmv)} paid GMV, ${str(d.anomalies_high, '0')} high-severity warnings, ${str(d.approvals, '0')} queue items (${str(d.overdue, '0')} overdue). Full report sent by email.`,
+          }
+        : {
+            title: 'Laporan harian tata kelola',
+            body: `24 jam terakhir: ${str(d.orders, '0')} pesanan, GMV lunas ${money(d.gmv)}, ${str(d.anomalies_high, '0')} peringatan tinggi, ${str(d.approvals, '0')} antrean (${str(d.overdue, '0')} terlambat). Laporan lengkap dikirim lewat email.`,
+          };
+    case 'agent_proposal_new': {
+      const t = PROPOSAL_LABELS[str(d.action_type, '')];
+      const label = t ? (isEn ? t[1] : t[0]) : str(d.action_type);
+      return isEn
+        ? { title: 'New action proposal from the AI Assistant', body: `${label}${d.store ? ` · ${str(d.store)}` : ''}. Awaiting your decision in the Approval Queue.` }
+        : { title: 'Usulan tindakan baru dari Asisten AI', body: `${label}${d.store ? ` · ${str(d.store)}` : ''}. Menunggu keputusan di Antrean Persetujuan.` };
+    }
+    case 'push_test':
+      return isEn
+        ? { title: 'Browser notifications are on', body: 'You will receive LapakQ updates on this device even when the tab is closed.' }
+        : { title: 'Notifikasi browser aktif', body: 'Anda akan menerima pembaruan LapakQ di perangkat ini walau tab ditutup.' };
     default:
       return { title: n.title, body: n.body || '' };
   }
